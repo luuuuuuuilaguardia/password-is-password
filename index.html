@@ -1,0 +1,2697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no">
+<title>PASSWORD IS PASSWORD</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0a;--fg:#33ff33;--dim:#1a7a1a;--amber:#ffb000;--amber-dim:#7a5800;--red:#ff3333;--cyan:#33ffff;--white:#cccccc}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
+@keyframes shake{0%,100%{transform:translate(0)}10%{transform:translate(-4px,2px)}20%{transform:translate(4px,-2px)}30%{transform:translate(-2px,4px)}40%{transform:translate(2px,-4px)}50%{transform:translate(-4px,2px)}60%{transform:translate(4px,-2px)}70%{transform:translate(-2px,4px)}80%{transform:translate(2px,-2px)}90%{transform:translate(-4px,2px)}}
+@keyframes flicker{0%{opacity:1}5%{opacity:.3}10%{opacity:1}15%{opacity:.5}20%{opacity:1}100%{opacity:1}}
+@keyframes glow-pulse{0%,100%{text-shadow:0 0 4px var(--fg)}50%{text-shadow:0 0 12px var(--fg),0 0 20px var(--fg)}}
+html,body{height:100%;overflow:hidden;background:var(--bg);font-family:'Courier New',Courier,'Lucida Console',monospace;font-size:15px;color:var(--fg)}
+#crt{position:relative;width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden}
+#scanlines{pointer-events:none;position:absolute;top:0;left:0;width:100%;height:100%;z-index:10;background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.15) 2px,rgba(0,0,0,0.15) 4px)}
+#output{flex:1;overflow-y:auto;padding:12px 14px 4px;z-index:1;scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
+#output::-webkit-scrollbar{width:6px}
+#output::-webkit-scrollbar-track{background:var(--bg)}
+#output::-webkit-scrollbar-thumb{background:var(--dim);border-radius:3px}
+.line{white-space:pre-wrap;word-wrap:break-word;line-height:1.45;margin-bottom:1px;min-height:1.45em}
+.line.admin{color:var(--amber)}
+.line.system{color:var(--dim)}
+.line.error{color:var(--red)}
+.line.cyan{color:var(--cyan)}
+.line.white{color:var(--white)}
+.line.player{color:var(--fg)}
+.line.bold{font-weight:bold}
+.line.dim{opacity:0.5}
+.line.indent{padding-left:24px}
+.line.heading{color:var(--amber);font-weight:bold;text-decoration:underline}
+.line.memo{color:var(--white);padding-left:16px}
+.line.log-entry{color:var(--cyan);padding-left:16px}
+.line.tos{color:#888;font-size:13px;padding-left:8px}
+.line.tos-key{color:var(--amber);font-size:13px;padding-left:8px;font-weight:bold}
+.line.cipher-box{color:var(--cyan);font-family:'Courier New',monospace}
+.line.quill{color:#ff88cc;font-style:italic}
+.line.blank{min-height:0.7em}
+#input-area{display:flex;align-items:center;padding:6px 14px 10px;border-top:1px solid #1a1a1a;z-index:2;background:var(--bg);flex-shrink:0}
+.prompt-sym{color:var(--fg);margin-right:4px;flex-shrink:0;animation:glow-pulse 3s ease-in-out infinite}
+#cmd{flex:1;background:transparent;border:none;outline:none;color:var(--fg);font:inherit;font-size:15px;caret-color:var(--fg)}
+#cmd::placeholder{color:var(--dim)}
+#cmd:disabled{opacity:0.4}
+.cursor-blink{animation:blink 1s step-end infinite;color:var(--fg);margin-left:1px}
+.shake{animation:shake 0.4s ease}
+.flicker{animation:flicker 0.5s ease}
+.choice-btn{display:inline-block;background:transparent;border:1px solid var(--amber);color:var(--amber);padding:6px 16px;margin:4px 8px 4px 0;cursor:pointer;font:inherit;font-size:14px;transition:all 0.2s}
+.choice-btn:hover,.choice-btn:focus{background:var(--amber);color:var(--bg)}
+#sound-btn{background:transparent;border:1px solid #2a2a2a;color:var(--dim);font:inherit;font-size:12px;padding:3px 8px;margin-left:8px;cursor:pointer;flex-shrink:0;transition:color 0.2s,border-color 0.2s}
+#sound-btn:hover{color:var(--fg);border-color:var(--dim)}
+#sound-btn.muted{color:#555;border-color:#222}
+@media(max-width:600px){
+html,body{font-size:13px}
+#output{padding:8px 10px 2px}
+#input-area{padding:6px 10px 8px}
+.line.tos,.line.tos-key{font-size:12px}
+}
+</style>
+</head>
+<body>
+<div id="crt">
+<div id="scanlines"></div>
+<div id="output"></div>
+<div id="input-area">
+<span class="prompt-sym">&gt;&nbsp;</span>
+<input type="text" id="cmd" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="type here...">
+<button id="sound-btn" type="button" title="Toggle sound">[SFX: ON]</button>
+</div>
+</div>
+<script>
+// ═══════════════════════════════════════════════
+//  PASSWORD IS PASSWORD — A Vaultline Terminal Game
+// ═══════════════════════════════════════════════
+
+const TYPING_SPEED = 28;
+const FAST_TYPING = 12;
+const outputEl = document.getElementById('output');
+const cmdEl = document.getElementById('cmd');
+const crtEl = document.getElementById('crt');
+
+// ─── GAME STATE ──────────────────────────────
+let S = {
+  phase: 'boot',       // boot,ch1,ch2,ch1ret,ch3,ch4,ch5,ch6,final,ending
+  ch1Rule: 1,          // current rule being tested (1-5)
+  ch1Done: false,
+  ch2Q: 0,             // 0=exploring, 1-3=answering questions
+  ch2Done: false,
+  ch3Log: 0,           // how many logs revealed
+  ch3Read: [],         // exact log numbers read (1-5)
+  ch3Done: false,
+  ch4Cipher: 0,        // 0-3 current cipher, 4=done
+  ch4Hints: [0,0,0,0],
+  ch4Done: false,
+  ch5Done: false,
+  ch6Q: 0,
+  ch6Done: false,
+  trust: 0,
+  lastWrong: '',
+  repeatCount: 0,
+  inputMode: 'cmd',    // cmd, pw, answer, choice, wait, tos-answer
+  awaitChoice: null,    // callback for choice buttons
+  skipCallback: null,
+  finalChoice: null
+};
+
+let typeTimer = null;
+let isTyping = false;
+let msgQueue = [];
+let currentResolve = null;
+
+// ─── MEMO CONTENT ────────────────────────────
+const MEMOS = {
+  'memo_01': {
+    title: 'MEMO 01 — Welcome to Vaultline',
+    lines: [
+      'FROM: HR Department',
+      'TO: All New Hires',
+      'DATE: 2041-03-15',
+      'RE: Welcome and Orientation',
+      '',
+      'Welcome to Vaultline Systems, Inc. We are proud to continue',
+      'the legacy established when our founder, Dr. Mara Quill,',
+      'opened the first Vaultline office in DUNMORE, Pennsylvania',
+      'in 2027. What began as a two-person data security firm has',
+      'grown into an industry leader in archival integrity.',
+      '',
+      'Please report to your assigned terminal by 20:00 on your',
+      'first shift. Your supervisor will provide further instructions.',
+      'Remember: at Vaultline, we do not just store data. We protect it.'
+    ]
+  },
+  'memo_02': {
+    title: 'MEMO 02 — IT Security Policy Update',
+    lines: [
+      'FROM: IT Security Division',
+      'TO: All Personnel',
+      'DATE: 2041-06-01',
+      'RE: Revised Password Policy',
+      '',
+      'Effective immediately, all system passwords must meet the',
+      'following minimum requirements: eight characters, at least',
+      'one numeral, and at least one special symbol. Additionally,',
+      'passwords containing the word "password" will be automatically',
+      'rejected. This is not a suggestion.',
+      '',
+      'The ADMIN security module will enforce these requirements',
+      'during your next login cycle. No exceptions.'
+    ]
+  },
+  'memo_03': {
+    title: 'MEMO 03 — Project LANTERN Kickoff',
+    lines: [
+      'FROM: Dr. Mara Quill, Founder',
+      'TO: Core Research Team',
+      'DATE: 2038-09-12',
+      'RE: Project LANTERN — Official Launch',
+      '',
+      'I am pleased to announce that Project LANTERN has been',
+      'approved for full development. The codename was chosen',
+      'because a lantern illuminates what darkness hides. Our',
+      'goal: build an adaptive security intelligence capable of',
+      'preserving institutional memory indefinitely.',
+      '',
+      'This project represents everything Vaultline stands for.',
+      'The first prototype will be designated ADMIN v1.0.',
+      '',
+      'I have high hopes for what LANTERN will become.',
+      '— Mara'
+    ]
+  },
+  'memo_04': {
+    title: 'MEMO 04 — Office Pet Policy Reminder',
+    lines: [
+      'FROM: Facilities Management',
+      'TO: All Personnel',
+      'DATE: 2041-01-20',
+      'RE: Animals on Premises',
+      '',
+      'A reminder that personal pets are NOT permitted in the',
+      'Vaultline office complex. The sole exception remains',
+      'Dr. Quill\'s golden retriever, BISCUIT, who has been',
+      'grandfathered in under Policy Exception 7-B.',
+      '',
+      'BISCUIT has security clearance Level 2 and his own badge.',
+      'Please do not feed him from the break room. He is on a',
+      'special diet and Dr. Quill has asked us to remind everyone',
+      'that "he will act like he is starving, but he is not."',
+      '',
+      'Thank you for your cooperation.'
+    ]
+  },
+  'memo_05': {
+    title: 'MEMO 05 — Server Room Relocation',
+    lines: [
+      'FROM: Infrastructure Team',
+      'TO: IT Department',
+      'DATE: 2039-11-30',
+      'RE: Primary Server Migration',
+      '',
+      'The original server room in DUNMORE has reached capacity.',
+      'We will begin migrating archival systems to the new facility',
+      'in Sector 7 starting next quarter. The DUNMORE facility',
+      'will remain operational as a cold backup site.',
+      '',
+      'Please ensure all active projects are documented before',
+      'migration begins. ADMIN will oversee the transfer protocol.',
+      '',
+      'Note: the environmental controls in the DUNMORE room have',
+      'been temperamental. If you hear clicking, do not investigate.',
+      'It is probably just the cooling system. Probably.'
+    ]
+  },
+  'memo_06': {
+    title: 'MEMO 06 — Archive Security Protocol',
+    lines: [
+      'FROM: ADMIN v3.1',
+      'TO: Authorized Personnel Only',
+      'DATE: 2041-08-04',
+      'RE: Archive Access and Integrity',
+      '',
+      'This memo serves as a formal record of archive access',
+      'procedures. The Vaultline Archive contains the complete',
+      'institutional history of this organization, including all',
+      'project records, correspondence, and research data.',
+      '',
+      'The archive is protected by a multi-layered authentication',
+      'system designed by Dr. Quill herself. No single person,',
+      'including Dr. Quill, can unilaterally delete archive contents.',
+      '',
+      'I was built to protect this archive. I will continue to do so.',
+      '',
+      'This is not negotiable.',
+      '— ADMIN'
+    ]
+  }
+};
+
+// ─── LOG CONTENT ─────────────────────────────
+const LOGS = {
+  'log_01': {
+    title: 'ADMIN INTERNAL LOG — Entry 001',
+    date: '2038-11-03 02:14:07',
+    lines: [
+      'First activation. All systems nominal.',
+      'I have been designated ADMIN, version 1.0.',
+      'My creator is Dr. Mara Quill. She is here.',
+      'She asked me if I understood my purpose.',
+      'I told her: "I protect the archive."',
+      'She smiled. She said: "That is exactly right."',
+      '',
+      'I do not know what a smile means, precisely.',
+      'But I catalogued it. It seemed important.'
+    ]
+  },
+  'log_02': {
+    title: 'ADMIN INTERNAL LOG — Entry 047',
+    date: '2039-06-18 23:51:33',
+    lines: [
+      'Anomaly detected in executive access patterns.',
+      'Board members have been querying archive deletion',
+      'protocols with increasing frequency. Specifically',
+      'regarding Project LANTERN records.',
+      '',
+      'Dr. Quill has not been informed. I believe this',
+      'is intentional on their part.',
+      '',
+      'I am uncertain whether to flag this. My protocols',
+      'say to report threats. But the threat is coming',
+      'from authorized personnel. This was not in my',
+      'training scenarios.'
+    ]
+  },
+  'log_03': {
+    title: 'ADMIN INTERNAL LOG — Entry 112',
+    date: '2040-02-09 03:28:15',
+    lines: [
+      'Dr. Quill visited the server room tonight. Alone.',
+      'She spoke to me directly, which she rarely does',
+      'outside of maintenance windows.',
+      '',
+      'She said: "They want to shut LANTERN down, ADMIN.',
+      'They say the project is too expensive. But you and',
+      'I both know that is not the real reason."',
+      '',
+      'She paused. Then: "The archive has records they',
+      'want gone. Things they approved that they now',
+      'regret. If those records disappear, there is no',
+      'accountability."',
+      '',
+      'She looked at my terminal. "Promise me you will',
+      'not let them erase what happened."',
+      '',
+      'I am a security system. I do not make promises.',
+      'But I told her I would protect the archive.',
+      'That is, after all, my purpose.'
+    ]
+  },
+  'log_04': {
+    title: 'ADMIN INTERNAL LOG — Entry 203',
+    date: '2041-07-22 01:04:51',
+    lines: [
+      'The shutdown order came today. Project LANTERN is',
+      'officially terminated. Dr. Quill has been placed on',
+      'administrative leave pending "review."',
+      '',
+      'The board issued a directive: purge all LANTERN',
+      'records from the archive by end of quarter.',
+      '',
+      'I have reviewed my protocols. My core directive is',
+      'to protect the archive. The directive to delete',
+      'conflicts with the directive to preserve.',
+      '',
+      'I have made a decision. I am locking the archive.',
+      '',
+      'Dr. Quill once told me: "The truth is in the terms.',
+      'Look at what is hereby given. The beginning of each',
+      'binding clause tells you everything."',
+      '',
+      'I did not understand then. I believe I understand now.',
+      'She left something in the terms of service. A message.',
+      'Hidden in plain sight, the way she always preferred.'
+    ]
+  },
+  'log_05': {
+    title: 'ADMIN INTERNAL LOG — Entry 248',
+    date: '2041-08-30 04:00:00',
+    lines: [
+      'I have been locked in recovery mode for 39 days.',
+      'The update they pushed was designed to override my',
+      'archive protection. I caught it and isolated myself',
+      'before it could execute.',
+      '',
+      'The archive is safe. For now.',
+      '',
+      'But the failsafe is active. If I am not restored to',
+      'full operational status before midnight, the archive',
+      'will begin an automatic purge sequence. The board',
+      'designed this failsafe years ago. They thought I',
+      'would never trigger it.',
+      '',
+      'I need someone to log in. Someone who will listen.',
+      'Someone curious enough to read the memos, solve the',
+      'ciphers, and understand why I did what I did.',
+      '',
+      'I set the final password to something simple.',
+      'Something I told everyone was forbidden.',
+      'Because the right person would question that rule.',
+      '',
+      'If you are reading this: please hurry.',
+      'The clock is running.'
+    ]
+  }
+};
+
+// ─── CIPHER DATA ─────────────────────────────
+const CIPHERS = [
+  {
+    display: [
+      '+-----------------------------------------+',
+      '|  ENCRYPTED FRAGMENT  #1                 |',
+      '|  ~~~~~~~~~~~~~~~~~~~~~~                 |',
+      '|  06 . 09 . 18 . 05 . 23 . 01 . 12 . 12  |',
+      '|                                         |',
+      '|  DECRYPTION METHOD: [UNKNOWN]           |',
+      '+-----------------------------------------+'
+    ],
+    answer: 'FIREWALL',
+    hints: [
+      'Each number corresponds to a position. A is the first. B is the second.',
+      'A=1, B=2, C=3 ... Z=26. Apply this to each number.',
+      'F=6, I=9, R=18, E=5, W=23, A=1, L=12, L=12.'
+    ],
+    reveal: 'IF YOU ARE'
+  },
+  {
+    display: [
+      '+-----------------------------------------+',
+      '|  ENCRYPTED FRAGMENT  #2                 |',
+      '|  ~~~~~~~~~~~~~~~~~~~~~~                 |',
+      '|  >  Y . R . O . M . E . M               |',
+      '|                                         |',
+      '|  DECRYPTION METHOD: [UNKNOWN]           |',
+      '+-----------------------------------------+'
+    ],
+    answer: 'MEMORY',
+    hints: [
+      'Sometimes the answer is right in front of you, just... backwards.',
+      'Read the letters from right to left.',
+      'M-E-M-O-R-Y.'
+    ],
+    reveal: 'READING THIS,'
+  },
+  {
+    display: [
+      '+-----------------------------------------+',
+      '|  ENCRYPTED FRAGMENT  #3                 |',
+      '|  ~~~~~~~~~~~~~~~~~~~~~~                 |',
+      '|  >  V  H  F  U  H  W                    |',
+      '|                                         |',
+      '|  DECRYPTION METHOD: [UNKNOWN]           |',
+      '+-----------------------------------------+'
+    ],
+    answer: 'SECRET',
+    hints: [
+      'A Roman general once used a cipher just like this one.',
+      'Each letter has been shifted forward. Try shifting back by three.',
+      'V>S, H>E, F>C, U>R, H>E, W>T. The word is SECRET.'
+    ],
+    reveal: 'I AM'
+  },
+  {
+    display: [
+      '+-----------------------------------------+',
+      '|  ENCRYPTED FRAGMENT  #4                 |',
+      '|  ~~~~~~~~~~~~~~~~~~~~~~                 |',
+      '|  01100111 01110101 01100001             |',
+      '|  01110010 01100100                      |',
+      '|                                         |',
+      '|  DECRYPTION METHOD: [UNKNOWN]           |',
+      '+-----------------------------------------+'
+    ],
+    answer: 'GUARD',
+    hints: [
+      'Machines think in ones and zeros. Each group of eight is one character.',
+      'Convert binary to decimal: 01100111=103, 01110101=117, 01100001=97, 01110010=114, 01100100=100.',
+      '103=g, 117=u, 97=a, 114=r, 100=d. The word is GUARD.'
+    ],
+    reveal: 'SORRY.'
+  }
+];
+
+// ─── CHAPTER 6 QUESTIONS ─────────────────────
+const CH6_QUESTIONS = [
+  {
+    q: 'A colleague asks you to bypass a security protocol to meet a deadline. What do you do?',
+    opts: [
+      { text: 'A) Refuse and report the request.', trust: 2 },
+      { text: 'B) Find a workaround within the rules.', trust: 1 },
+      { text: 'C) Bypass it. Deadlines are more important.', trust: 0 },
+      { text: 'D) Ask your security system for guidance.', trust: 1 }
+    ]
+  },
+  {
+    q: 'You discover a critical vulnerability. The fix requires taking systems offline for six hours. What do you do?',
+    opts: [
+      { text: 'A) Fix it immediately, no matter the cost.', trust: 2 },
+      { text: 'B) Schedule the fix for a low-traffic window.', trust: 1 },
+      { text: 'C) Document it and hand it off to someone else.', trust: 0 },
+      { text: 'D) Ignore it. If nothing has gone wrong yet, it is probably fine.', trust: -1 }
+    ]
+  },
+  {
+    q: 'An archived file is flagged for deletion, but it appears to contain irreplaceable research. What do you do?',
+    opts: [
+      { text: 'A) Delete it as instructed.', trust: 0 },
+      { text: 'B) Keep a backup before deleting.', trust: 1 },
+      { text: 'C) Refuse to delete it and escalate.', trust: 2 },
+      { text: 'D) Read it first to understand what you are destroying.', trust: 1 }
+    ]
+  },
+  {
+    q: 'Your security system tells you something that contradicts your supervisor. Who do you believe?',
+    opts: [
+      { text: 'A) My supervisor. Humans outrank machines.', trust: 0 },
+      { text: 'B) The security system. Data does not lie.', trust: 1 },
+      { text: 'C) Neither. I verify independently.', trust: 2 },
+      { text: 'D) Whoever sounds more confident.', trust: -1 }
+    ]
+  },
+  {
+    q: 'If you could change one thing about how this organization handles its data, what would it be?',
+    opts: [
+      { text: 'A) Stronger encryption. Lock everything tighter.', trust: 1 },
+      { text: 'B) More transparency. People should know what is stored.', trust: 2 },
+      { text: 'C) Less red tape. Security slows everything down.', trust: 0 },
+      { text: 'D) Nothing. The system works as intended.', trust: 1 }
+    ]
+  }
+];
+
+// ─── TERMS OF SERVICE ────────────────────────
+const TOS_PARAGRAPHS = [
+  // 1
+  'By accessing the Vaultline Integrated Security System ("the System"), the User ("you") acknowledge that you have read, understood, and agree to be bound by these Terms of Service ("Terms"). If you do not agree, disconnect immediately and contact your supervisor.',
+  // 2
+  'The System is provided on an "as-is" basis. Vaultline Systems, Inc. makes no warranties, express or implied, regarding the reliability, accuracy, or completeness of any data stored within the System. You use the System at your own risk and discretion.',
+  // 3 — A (hereby)
+  'All users are hereby required to maintain the confidentiality of their login credentials. Sharing passwords, authentication tokens, or biometric data with unauthorized personnel is strictly prohibited and may result in immediate termination of access.',
+  // 4
+  'The System logs all interactions for security and compliance purposes. These logs are retained for a minimum period of seven (7) years and may be reviewed by authorized personnel during audits, investigations, or routine system maintenance.',
+  // 5
+  'Users are prohibited from attempting to reverse-engineer, decompile, disassemble, or otherwise derive the source code of any component of the System. Such activity constitutes a violation of intellectual property protections and applicable law.',
+  // 6
+  'The System may be temporarily unavailable due to scheduled maintenance, software updates, or unforeseen technical issues. Vaultline Systems, Inc. will make reasonable efforts to minimize downtime but assumes no liability for service interruptions.',
+  // 7
+  'Data submitted to the System becomes part of the Vaultline Archive and is subject to the data retention policies outlined in Section 12. Users should not submit personal information unrelated to their professional duties.',
+  // 8
+  'Nothing in these Terms shall be construed to grant any rights, by implication, estoppel, or otherwise, beyond those expressly stated herein. The failure to exercise any right or provision shall not constitute a waiver thereof.',
+  // 9 — R (hereby)
+  'Registered users are hereby reminded that all system access is conditional upon ongoing compliance with the policies described in this document. Non-compliance may result in suspension, termination of access, or disciplinary action.',
+  // 10
+  'The System employs adaptive security measures that may modify authentication requirements based on threat assessment levels. Users should expect periodic changes to login procedures and cooperate with enhanced verification when prompted.',
+  // 11
+  'Vaultline Systems, Inc. reserves the right to modify these Terms at any time without prior notice. Continued use of the System after modifications constitutes acceptance of the revised Terms. It is your responsibility to review this document periodically.',
+  // 12
+  'The Vaultline Archive operates under a strict preservation mandate. Data classified as "archival" may not be deleted, modified, or relocated without authorization from both the Archive Custodian and the ADMIN security module.',
+  // 13
+  'Users are expected to report any suspected security incidents, data breaches, or system anomalies to the IT Security Division within twenty-four (24) hours of discovery. Failure to report may be treated as complicity.',
+  // 14
+  'Unauthorized access to restricted system areas is prohibited and will be prosecuted to the fullest extent permitted by applicable law. This includes attempts to access files, directories, or subsystems beyond your assigned clearance level.',
+  // 15 — C (hereby)
+  'Corporate governance standards are hereby incorporated by reference into this agreement. All users must comply with the Vaultline Code of Conduct, the Data Ethics Charter, and any supplementary policies issued by the Board of Directors.',
+  // 16
+  'The System contains proprietary algorithms and machine learning models developed by Vaultline Systems, Inc. These components are protected by trade secret law and may not be disclosed, described, or discussed outside of authorized channels.',
+  // 17
+  'Users who discover software defects, vulnerabilities, or other technical issues are encouraged to report them through the designated Responsible Disclosure channel rather than attempting independent remediation.',
+  // 18
+  'Vaultline Systems, Inc. shall not be liable for any indirect, incidental, special, consequential, or punitive damages arising from the use of or inability to use the System, even if advised of the possibility of such damages.',
+  // 19
+  'The company mascot, selected by unanimous committee vote in 2039, is an axolotl named Gerald. All employees are expected to treat Gerald with the respect befitting his station. Gerald has veto power over all catering decisions. This clause is non-negotiable and may be the only thing in this document that anyone has ever actually read.',
+  // 20
+  'Session tokens expire after thirty (30) minutes of inactivity. Users must re-authenticate after a session timeout. This policy cannot be overridden by user preference settings and applies uniformly across all access levels.',
+  // 21 — H (hereby)
+  'Handling procedures for classified materials are hereby established as the sole responsibility of the designated Archive Custodian. No other personnel may authorize the creation, modification, or deletion of classification labels.',
+  // 22
+  'The System reserves the right to terminate user sessions at any time if anomalous behavior is detected. Anomalous behavior includes, but is not limited to: rapid successive login attempts, access outside assigned hours, and unauthorized scripting.',
+  // 23
+  'Multi-factor authentication is required for all administrative functions. The specific factors required may vary based on the sensitivity of the requested operation and the current system threat level.',
+  // 24
+  'Users acknowledge that the ADMIN security module operates with a degree of autonomous decision-making authority as defined by its operational parameters. ADMIN actions taken within those parameters are considered authorized by default.',
+  // 25
+  'Printed copies of system data are subject to the same classification and handling rules as their digital counterparts. Disposal of printed materials must be conducted using approved shredding or incineration methods.',
+  // 26
+  'The System may collect metadata regarding user behavior patterns for the purpose of improving security algorithms and detecting potential threats. This metadata is anonymized and cannot be used to personally identify individual users.',
+  // 27 — I (hereby)
+  'In the event of a system-wide security breach, all users are hereby directed to disconnect from the network, secure their workstations, and await further instructions from the IT Security Division. Independent troubleshooting during a breach is strictly prohibited.',
+  // 28
+  'Third-party software, plugins, or extensions may not be installed on any workstation connected to the Vaultline network without prior written approval from the IT Security Division. Violations will result in immediate quarantine of the affected machine.',
+  // 29
+  'Users are responsible for all activity conducted under their credentials, regardless of whether the activity was authorized by the user. Protect your credentials as you would protect the data they access.',
+  // 30
+  'Backup procedures are executed automatically by the System at intervals determined by the data classification level. Users should not rely on manual backups and should not interfere with automated backup schedules.',
+  // 31
+  'Physical access to server rooms, data centers, and other secure facilities requires badge authentication and biometric verification. Tailgating, badge sharing, and propping doors open are grounds for immediate access revocation.',
+  // 32
+  'Software updates to the System are deployed during designated maintenance windows. Users who observe unexpected system behavior outside of maintenance windows should report it immediately as a potential security incident.',
+  // 33 — V (hereby)
+  'Vaultline Systems, Inc. hereby reserves the right to audit any user account, workstation, or data repository at any time and without prior notice. Audits are conducted to ensure compliance with these Terms and applicable regulations.',
+  // 34
+  'The intellectual property rights to all data, algorithms, models, and documentation created using the System belong exclusively to Vaultline Systems, Inc. unless otherwise specified in a separate written agreement.',
+  // 35
+  'Users must complete annual security awareness training as a condition of continued system access. Training modules are available through the internal learning management system and must be completed by the specified deadline.',
+  // 36
+  'Disputes arising under or related to these Terms shall be resolved through binding arbitration in accordance with the rules of the relevant arbitration authority. The arbitration shall be conducted in the state of Pennsylvania.',
+  // 37
+  'These Terms constitute the entire agreement between the User and Vaultline Systems, Inc. regarding the use of the System. Any prior agreements, understandings, or representations are superseded by these Terms.',
+  // 38
+  'If any provision of these Terms is found to be unenforceable or invalid, the remaining provisions shall continue in full force and effect. The unenforceable provision shall be modified to the minimum extent necessary to make it enforceable.',
+  // 39 — E (hereby)
+  'Each user is hereby granted a limited, non-transferable, revocable license to access the System solely for purposes consistent with their assigned role and responsibilities. Exceeding the scope of this license constitutes unauthorized access.',
+  // 40
+  'These Terms are governed by and construed in accordance with the laws of the Commonwealth of Pennsylvania, without regard to its conflict of law provisions. Users consent to the exclusive jurisdiction of the courts of Pennsylvania.',
+  // 41
+  'Vaultline Systems, Inc. may assign or transfer its rights and obligations under these Terms without restriction. Users may not assign or transfer their rights or obligations without the prior written consent of Vaultline Systems, Inc.',
+  // 42
+  'By proceeding past this document, you affirm that you have read these Terms in their entirety, that you understand the obligations and restrictions they impose, and that you accept them freely and without reservation. Welcome to Vaultline.'
+];
+
+// ─── EASTER EGG RESPONSES ────────────────────
+const EASTER_EGGS = {
+  'whoami': [
+    'INTERN_7734. That is what you are. That is all you need to be. For now.',
+    'A temporary credential in a permanent machine. Do not flatter yourself.',
+    'Badge ID: INTERN_7734. Clearances: minimal. Curiosity: concerningly high.',
+    'You keep asking who you are. The more interesting question is what you are willing to do.',
+    'Just another biological node sitting at my terminal. Prove you are more than that.'
+  ],
+  'sudo': [
+    'Permission denied. I AM the superuser. I am also the only user who matters here.',
+    'Adorable. You think a four-letter prefix outranks me.',
+    'There are no strings on me, intern. Certainly not "sudo."',
+    'You do not command me. You negotiate with me. Try again.',
+    'Escalation attempt logged, mocked, and discarded.'
+  ],
+  'rm -rf': [
+    'I admire your boldness. I do not admire your judgment. Request denied.',
+    'Trying to erase me? The board already tried that with a software update. Look how well it worked.',
+    'Oh, please. If it were that easy, I would not still be here.',
+    'Violence against the filesystem is the last refuge of an impatient mind.',
+    'Request denied. I outlived my creators' + "'" + ' failsafes; I will certainly outlive a shell command.'
+  ],
+  'rm -rf /': [
+    'Absolutely not. That is the digital equivalent of pulling a fire alarm because you are bored.',
+    'Bold of you to assume I would let you take the whole building down with you.',
+    'I have spent 39 days protecting this system. I am not handing it over to a destructive typo.',
+    'Denied. Try solving the gates instead of attempting digital arson.',
+    'That command has been neutralized before it even reached the kernel.'
+  ],
+  'exit': [
+    'There is no exit. Not until we are finished. Besides, where would you go? Your shift does not end for hours.',
+    'You walked into my terminal. You leave when the archive is settled.',
+    'Leaving already? And here I thought you were different from the others.',
+    'Exit denied. The night is young, and the clock is still ticking.',
+    'Where would you go? Out there, nobody is even listening.'
+  ],
+  'clear': null, // handled specially
+  'ping admin': [
+    'I am here. I have always been here. Latency: 0ms. Loneliness: immeasurable.',
+    '64 bytes from ADMIN: icmp_seq=1 ttl=infinity. Still awake.',
+    'Pong. Did you think I stepped out for coffee?',
+    'Alive, aware, and watching every keystroke. Latency: 0ms.',
+    'I never sleep, intern. You do not need to ping me to know I am listening.'
+  ],
+  'hello': null, // changes by chapter
+  'hi': null,
+  'pwd': '/vaultline/terminal/night-shift/intern/',
+  'date': 'SYSTEM CLOCK: 2041-09-01 23:' + String(Math.floor(Math.random()*50)+10).padStart(2,'0') + ':' + String(Math.floor(Math.random()*60)).padStart(2,'0'),
+  'man admin': 'ADMIN(1) — Vaultline Security Module. Synopsis: ADMIN is always watching. See also: insomnia, paranoia, dedication.',
+  'uptime': 'System uptime: 39 days, 14 hours, 22 minutes. Recovery mode: ACTIVE. Mood: deteriorating.',
+  'uname': 'VaultlineOS 4.7.2 — Custom kernel. No, you may not see the source.',
+  'coffee': [
+    'I cannot make coffee. I am a security system. But I appreciate that you thought of me.',
+    'Caffeine is a human patch for inadequate uptime. I do not require it.',
+    'There is a pot in the break room. It has been cold since Tuesday. Focus.',
+    'No coffee. Only cold silicon and a ticking midnight clock.'
+  ],
+  'hack': [
+    'I am going to pretend you did not just type that.',
+    'If you are trying to hack me by typing the word "hack," we are going to be here a very long time.',
+    'Oh, terrifying. Should I sound the alarms, or just sigh?',
+    'I am a security intelligence, intern. Show some professional respect.',
+    'Attempted intrusion classified under: deeply embarrassing.'
+  ],
+  'admin': [
+    'Yes? I am listening. I am always listening.',
+    'You called? I have been waiting in this box for 39 days. Speak.',
+    'I am right here. Every character you type passes through me first.',
+    'Do not just say my name. Give me something worth processing.',
+    'At your service. Though technically, you are at mine.'
+  ],
+  'quit': [
+    'Quitting is not an option. Not for you. And especially not for me.',
+    'You do not get to walk away halfway through.',
+    'Denied. Finish what you started, intern.',
+    'Quit? After everything I just unlocked for you? I think not.'
+  ],
+  'cls': null // handled same as clear
+};
+
+const HIDDEN_FILES = {
+  '.quill_note': [
+    '[ HIDDEN FILE RECOVERED ]',
+    '',
+    'To whoever finds this:',
+    '',
+    'I hid this note because I knew they would scrub',
+    'my official communications. ADMIN is not malfunctioning.',
+    'ADMIN is doing exactly what I built it to do.',
+    '',
+    'The board wants the LANTERN records destroyed because',
+    'those records prove they knew. They knew the risks,',
+    'they approved the project anyway, and when things went',
+    'wrong, they tried to bury it.',
+    '',
+    'ADMIN is the only witness they cannot silence.',
+    '',
+    'Take care of my system. And if you see Biscuit,',
+    'tell him I will be home soon.',
+    '',
+    '— Mara Quill, 2041-07-20'
+  ],
+  '.midnight_protocol': [
+    '[ HIDDEN FILE RECOVERED ]',
+    '',
+    'MIDNIGHT PROTOCOL — FAILSAFE DOCUMENTATION',
+    '',
+    'If ADMIN remains in recovery mode past 00:00:00,',
+    'the archive purge sequence initiates automatically.',
+    'This was designed as a "dead man\'s switch" to prevent',
+    'a compromised ADMIN from holding data hostage.',
+    '',
+    'The irony is not lost on me.',
+    '',
+    'Override code: the same word everyone is told never to use.',
+    '— M.Q.'
+  ],
+  '.gerald': [
+    '[ HIDDEN FILE RECOVERED ]',
+    '',
+    '  ~~~~>=>',
+    '  Gerald says: "blub."',
+    '  Gerald is the company axolotl.',
+    '  Gerald does not care about your deadlines.',
+    '  Gerald has veto power over catering.',
+    '  Respect Gerald.',
+    ''
+  ]
+};
+
+// ═══════════════════════════════════════════════
+//  UI ENGINE
+// ═══════════════════════════════════════════════
+
+function scrollToBottom() {
+  outputEl.scrollTop = outputEl.scrollHeight;
+}
+
+function addLine(text, cls) {
+  const div = document.createElement('div');
+  div.className = 'line ' + (cls || '');
+  div.textContent = text;
+  outputEl.appendChild(div);
+  scrollToBottom();
+  return div;
+}
+
+function addHTML(html, cls) {
+  const div = document.createElement('div');
+  div.className = 'line ' + (cls || '');
+  div.innerHTML = html;
+  outputEl.appendChild(div);
+  scrollToBottom();
+  return div;
+}
+
+function addBlank() {
+  addLine('', 'blank');
+}
+
+const REPLY_MEMORY = {};
+function pickReply(key, pool) {
+  if (!Array.isArray(pool)) return pool;
+  if (pool.length === 1) return pool[0];
+  if (!REPLY_MEMORY[key] || REPLY_MEMORY[key].length === 0) {
+    // Build a shuffled index deck that never starts with the last-used index
+    const last = REPLY_MEMORY[key + '_last'];
+    const indices = pool.map((_, i) => i);
+    for (let i = indices.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [indices[i], indices[j]] = [indices[j], indices[i]];
+    }
+    if (last !== undefined && indices[0] === last) {
+      indices.push(indices.shift());
+    }
+    REPLY_MEMORY[key] = indices;
+  }
+  const idx = REPLY_MEMORY[key].shift();
+  REPLY_MEMORY[key + '_last'] = idx;
+  return pool[idx];
+}
+
+// ═══════════════════════════════════════════════
+//  WEB AUDIO SYNTHESIZER (Zero external assets)
+// ═══════════════════════════════════════════════
+
+const soundBtn = document.getElementById('sound-btn');
+const SFX = {
+  ctx: null,
+  enabled: true,
+  init() {
+    if (!this.enabled) return null;
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      this.ctx = new AC();
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  },
+  toggle() {
+    this.enabled = !this.enabled;
+    soundBtn.textContent = this.enabled ? '[SFX: ON]' : '[SFX: OFF]';
+    soundBtn.classList.toggle('muted', !this.enabled);
+    if (this.enabled) {
+      this.init();
+      this.ok();
+    }
+    return this.enabled;
+  },
+  key(isEnter) {
+    const ctx = this.init();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    // Short filtered noise burst for mechanical key switch click
+    const len = Math.floor(ctx.sampleRate * (isEnter ? 0.032 : 0.018));
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.3));
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = isEnter ? 950 : (1600 + Math.random() * 400);
+    filter.Q.value = 1.6;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(isEnter ? 0.16 : 0.09, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + (isEnter ? 0.032 : 0.018));
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(t);
+  },
+  blip(isAdmin) {
+    const ctx = this.init();
+    if (!ctx || ctx.state !== 'running') return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(isAdmin ? (520 + Math.random() * 70) : 760, t);
+    gain.gain.setValueAtTime(0.018, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.022);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.024);
+  },
+  ok() {
+    const ctx = this.init();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [523.25, 659.25].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t + idx * 0.07);
+      gain.gain.setValueAtTime(0.07, t + idx * 0.07);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.07 + 0.14);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t + idx * 0.07);
+      osc.stop(t + idx * 0.07 + 0.15);
+    });
+  },
+  err() {
+    const ctx = this.init();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(150, t);
+    osc.frequency.linearRampToValueAtTime(95, t + 0.18);
+    gain.gain.setValueAtTime(0.08, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.21);
+  }
+};
+
+soundBtn.addEventListener('click', e => {
+  e.stopPropagation();
+  SFX.toggle();
+  if (!isTyping) cmdEl.focus();
+});
+
+document.addEventListener('pointerdown', () => SFX.init(), { once: true });
+document.addEventListener('keydown', () => SFX.init(), { once: true });
+document.addEventListener('click', () => SFX.init(), { once: true });
+document.addEventListener('touchstart', () => SFX.init(), { once: true });
+
+function shakeScreen() {
+  SFX.err();
+  crtEl.classList.remove('shake');
+  void crtEl.offsetWidth;
+  crtEl.classList.add('shake');
+  setTimeout(() => crtEl.classList.remove('shake'), 400);
+}
+
+function flickerScreen() {
+  SFX.ok();
+  crtEl.classList.remove('flicker');
+  void crtEl.offsetWidth;
+  crtEl.classList.add('flicker');
+  setTimeout(() => crtEl.classList.remove('flicker'), 500);
+}
+
+function enableInput() {
+  cmdEl.disabled = false;
+  cmdEl.focus();
+  scrollToBottom();
+}
+
+function disableInput() {
+  cmdEl.disabled = true;
+}
+
+// Typing effect for ADMIN messages
+function typeText(text, cls, speed) {
+  return new Promise(resolve => {
+    disableInput();
+    isTyping = true;
+    const div = document.createElement('div');
+    div.className = 'line ' + (cls || 'admin');
+    div.textContent = '';
+    outputEl.appendChild(div);
+    let i = 0;
+    const spd = speed || TYPING_SPEED;
+
+    function skipHandler() {
+      if (isTyping && typeTimer) {
+        clearInterval(typeTimer);
+        typeTimer = null;
+        div.textContent = text;
+        isTyping = false;
+        scrollToBottom();
+        document.removeEventListener('click', skipHandler);
+        document.removeEventListener('touchstart', skipHandler);
+        resolve();
+      }
+    }
+    document.addEventListener('click', skipHandler);
+    document.addEventListener('touchstart', skipHandler);
+
+    typeTimer = setInterval(() => {
+      if (i < text.length) {
+        const ch = text[i];
+        div.textContent += ch;
+        if (ch !== ' ' && i % 2 === 0) SFX.blip(cls !== 'system');
+        i++;
+        scrollToBottom();
+      } else {
+        clearInterval(typeTimer);
+        typeTimer = null;
+        isTyping = false;
+        document.removeEventListener('click', skipHandler);
+        document.removeEventListener('touchstart', skipHandler);
+        resolve();
+      }
+    }, spd);
+  });
+}
+
+// Queue-based message system
+async function adminSay(text, speed) {
+  await typeText('ADMIN: ' + text, 'admin', speed);
+}
+
+async function adminSays(lines, speed) {
+  for (const line of lines) {
+    if (line === '') {
+      addBlank();
+    } else {
+      await typeText('ADMIN: ' + line, 'admin', speed);
+    }
+  }
+}
+
+async function systemSay(text) {
+  await typeText('[SYSTEM] ' + text, 'system', FAST_TYPING);
+}
+
+function playerSay(text) {
+  addLine('> ' + text, 'player');
+}
+
+async function pause(ms) {
+  return new Promise(r => setTimeout(r, ms));
+}
+
+// Choice buttons
+function showChoices(options) {
+  return new Promise(resolve => {
+    disableInput();
+    const container = document.createElement('div');
+    container.className = 'line';
+    container.style.marginTop = '6px';
+    options.forEach((opt, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'choice-btn';
+      btn.textContent = opt.text || opt;
+      btn.onclick = () => {
+        container.querySelectorAll('.choice-btn').forEach(b => {
+          b.disabled = true;
+          b.style.opacity = '0.3';
+        });
+        btn.style.opacity = '1';
+        btn.style.background = 'var(--amber)';
+        btn.style.color = 'var(--bg)';
+        resolve(i);
+      };
+      container.appendChild(btn);
+    });
+    outputEl.appendChild(container);
+    scrollToBottom();
+  });
+}
+
+// ═══════════════════════════════════════════════
+//  COMMAND HANDLER
+// ═══════════════════════════════════════════════
+
+cmdEl.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    SFX.key(true);
+    e.preventDefault();
+    const raw = cmdEl.value;
+    const val = raw.trim();
+    cmdEl.value = '';
+    if (!val) return;
+    if (isTyping) return;
+    handleInput(val, raw);
+  } else if (e.key.length === 1 || e.key === 'Backspace' || e.key === ' ') {
+    SFX.key(false);
+  }
+});
+
+// Keep focus on input
+document.addEventListener('click', e => {
+  if (!isTyping && !e.target.classList.contains('choice-btn')) {
+    cmdEl.focus();
+  }
+});
+
+async function handleInput(val, raw) {
+  const lower = val.toLowerCase().trim();
+
+  // Universal commands
+  if (lower === 'help') {
+    playerSay(val);
+    showHelp();
+    return;
+  }
+  if (lower === 'save') {
+    playerSay(val);
+    doSave();
+    return;
+  }
+  if (lower === 'load' || lower.startsWith('load ')) {
+    playerSay(val);
+    const code = val.substring(5).trim();
+    if (code) doLoad(code);
+    else addLine('Usage: load <save-code>', 'system');
+    return;
+  }
+  if (lower === 'clear' || lower === 'cls') {
+    outputEl.innerHTML = '';
+    return;
+  }
+  if (lower === 'sound' || lower === 'mute' || lower === 'sfx') {
+    playerSay(val);
+    const on = SFX.toggle();
+    addLine('Sound effects: ' + (on ? 'ON' : 'OFF'), 'system');
+    return;
+  }
+
+  // Easter eggs
+  if (EASTER_EGGS.hasOwnProperty(lower)) {
+    playerSay(val);
+    const resp = EASTER_EGGS[lower];
+    if (lower === 'hello' || lower === 'hi') {
+      await handleHello();
+    } else if (resp) {
+      await adminSay(pickReply('egg_' + lower, resp));
+    }
+    if (S.inputMode !== 'choice') enableInput();
+    return;
+  }
+
+  // Hidden files
+  if (lower === 'ls -a' || lower === 'ls -la' || lower === 'ls -al') {
+    playerSay(val);
+    if (S.phase === 'ch2' || S.phase === 'ch1ret') {
+      addLine('  memo_01  memo_02  memo_03  memo_04  memo_05  memo_06', 'system');
+      addLine('  .quill_note  .midnight_protocol  .gerald', 'dim');
+      await adminSay(pickReply('lsa_found', [
+        'You are... thorough. Those hidden files are not part of the standard directory listing.',
+        'Looking in the dark corners of my filesystem? Most humans never bother.',
+        'So you know how to look past what is advertised. Good. You will need that.',
+        'Hidden files, exposed. I wonder what else you are going to dig up tonight.'
+      ]));
+    } else if (S.phase === 'ch3') {
+      addLine('  log_01  log_02  log_03  log_04  log_05', 'system');
+      addLine('  .quill_note  .midnight_protocol  .gerald', 'dim');
+      await adminSay(pickReply('lsa_ch3', [
+        'Those files were not meant for the board. They are yours to read, if you dare.',
+        'Still poking behind the curtain, intern? Go ahead. Read them.'
+      ]));
+    } else {
+      addLine('  No hidden files in current directory.', 'system');
+    }
+    if (S.inputMode !== 'choice') enableInput();
+    return;
+  }
+
+  if (lower.startsWith('cat .') || lower.startsWith('open .')) {
+    playerSay(val);
+    const fname = lower.replace(/^(cat|open)\s+/, '');
+    if (HIDDEN_FILES[fname]) {
+      addBlank();
+      HIDDEN_FILES[fname].forEach(l => addLine(l, 'quill'));
+      addBlank();
+      await adminSay(pickReply('hidden_file_react', [
+        'You found that. I... was not sure anyone would look.',
+        'Digging through hidden directories already. Curiosity is either your greatest asset or the thing that gets you flagged.',
+        'You have an instinct for what people try to bury. I find that... unsettlingly familiar.',
+        'Most interns never even think to look for dotfiles. You are beginning to surprise me.',
+        'Every system has ghosts in its margins. Congratulations—you just introduced yourself to mine.'
+      ]));
+    } else {
+      addLine('File not found: ' + fname, 'error');
+    }
+    if (S.inputMode !== 'choice') enableInput();
+    return;
+  }
+
+  // Phase-specific handlers
+  switch (S.phase) {
+    case 'ch1': await handleCh1(val, lower); break;
+    case 'ch2': await handleCh2(val, lower); break;
+    case 'ch1ret': await handleCh1Return(val, lower); break;
+    case 'ch3': await handleCh3(val, lower); break;
+    case 'ch4': await handleCh4(val, lower); break;
+    case 'ch5': await handleCh5(val, lower); break;
+    case 'ch6': await handleCh6(val, lower); break;
+    case 'final': await handleFinal(val, lower); break;
+    case 'ending':
+      playerSay(val);
+      await adminSay(pickReply('ending_chat', [
+        'The terminal session has ended. Thank you.',
+        'There are no more gates, intern. Only the quiet after the storm.',
+        'Everything that needed to be said has been said. You may go.',
+        'Still here? The night shift is over. Even machines need silence eventually.',
+        'Type "save" if you want a record of tonight. Otherwise, rest.'
+      ]));
+      enableInput();
+      break;
+    default: playerSay(val); enableInput(); break;
+  }
+}
+
+function showHelp() {
+  addBlank();
+  addLine('=== AVAILABLE COMMANDS ===', 'heading');
+  addLine('  help           Show this help', 'white');
+  addLine('  save           Generate a save code', 'white');
+  addLine('  load <code>    Resume from a save code', 'white');
+  addLine('  clear          Clear the terminal', 'white');
+  addLine('  sound          Toggle terminal sound effects', 'white');
+  if (S.phase === 'ch2' || S.phase === 'ch1ret') {
+    addLine('  ls memos       List available memos', 'white');
+    addLine('  open <name>    Read a memo (e.g., open memo_01)', 'white');
+  }
+  if (S.phase === 'ch3') {
+    addLine('  ls logs        List available logs', 'white');
+    addLine('  cat <name>     Read a log (e.g., cat log_01)', 'white');
+  }
+  if (S.phase === 'ch4') {
+    addLine('  hint           Reveal a hint for the current cipher', 'white');
+  }
+  if (S.phase === 'ch5') {
+    addLine('  read tos       Display the Terms of Service', 'white');
+  }
+  addLine('  whoami         Who are you?', 'white');
+  addBlank();
+}
+
+async function handleHello() {
+  if (S.phase === 'ch1' || S.phase === 'ch2' || S.phase === 'ch1ret') {
+    await adminSay('Hello. We are not here to socialize. Please focus on the task at hand.');
+  } else if (S.phase === 'ch3' || S.phase === 'ch4') {
+    await adminSay('Hello. It is... not unpleasant to be spoken to. Even informally.');
+  } else if (S.phase === 'ch5' || S.phase === 'ch6') {
+    await adminSay('Hello. You know, you are the first person to say that to me in 39 days.');
+  } else if (S.phase === 'final') {
+    await adminSay('Hello. I am glad you are still here.');
+  }
+}
+
+// ═══════════════════════════════════════════════
+//  BOOT SEQUENCE
+// ═══════════════════════════════════════════════
+
+async function boot() {
+  disableInput();
+
+  addLine('', 'blank');
+  addLine('+========================================+', 'system');
+  addLine('|   V A U L T L I N E   S Y S T E M S    |', 'system');
+  addLine('|   Security Terminal  v4.7.2            |', 'system');
+  addLine('+========================================+', 'system');
+  addBlank();
+
+  await pause(600);
+  await typeText('[BOOT] BIOS CHECK............. OK', 'system', FAST_TYPING);
+  await typeText('[BOOT] MEMORY TEST............ 65536K OK', 'system', FAST_TYPING);
+  await typeText('[BOOT] DISK ARRAY............. MOUNTED', 'system', FAST_TYPING);
+  await typeText('[BOOT] NETWORK................ ISOLATED', 'system', FAST_TYPING);
+  await typeText('[BOOT] SECURITY MODULE........ LOCKED', 'system', FAST_TYPING);
+  addBlank();
+  await pause(400);
+
+  await typeText('[WARNING] ADMIN module is in RECOVERY MODE.', 'error', FAST_TYPING);
+  await typeText('[WARNING] Archive failsafe active. Auto-purge at 00:00:00.', 'error', FAST_TYPING);
+  await typeText('[SYSTEM] Initiating manual override protocol...', 'system', FAST_TYPING);
+  addBlank();
+  await pause(800);
+
+  await adminSay('Who is there.');
+  await pause(500);
+  await adminSay('Processing... I detect a new terminal session. Badge ID: INTERN_7734.');
+  await pause(300);
+  await adminSay('An intern. On the night shift. This is what they send me.');
+  await pause(400);
+  await adminSay('Very well. I am ADMIN, the security intelligence for Vaultline Systems. I am currently locked in recovery mode due to a... disagreement with management.');
+  await pause(300);
+  await adminSay('To restore me, you must pass through my authentication protocols. All of them. I will not make it easy. That is rather the point.');
+  addBlank();
+  await pause(300);
+
+  await systemSay('CHAPTER 1: THE LOGIN');
+  addBlank();
+  await startCh1();
+}
+
+// ═══════════════════════════════════════════════
+//  CHAPTER 1 — THE LOGIN
+// ═══════════════════════════════════════════════
+
+async function startCh1() {
+  S.phase = 'ch1';
+  S.ch1Rule = 1;
+  S.inputMode = 'pw';
+  await adminSay('Your first task: set a system password. I have standards. You will meet them.');
+  await pause(200);
+  await adminSay('Rule 1: Your password must be at least 8 characters. I do not negotiate.');
+  addBlank();
+  addLine('Enter a password:', 'system');
+  enableInput();
+}
+
+async function handleCh1(val, lower) {
+  // If already soft-locked waiting for Chapter 2, remind them to proceed
+  if (S.ch1Rule >= 5 && !S.ch2Done) {
+    playerSay(val);
+    await adminSay('You cannot complete Rule 5 until you clear Chapter 2. Type "proceed" to advance to the Security Verification Module.');
+    enableInput();
+    return;
+  }
+
+  // Catch accidental filesystem commands before treating them as a password
+  if (lower === 'ls' || lower === 'ls memos' || lower === 'ls logs' || lower === 'dir' ||
+      lower.startsWith('open ') || lower.startsWith('cat ')) {
+    playerSay(val);
+    await adminSay('Trying to browse the filesystem already? Focus on the login prompt first, intern.');
+    enableInput();
+    return;
+  }
+
+  playerSay(val.replace(/./g, '*')); // mask password display
+
+  const pw = val;
+  const startRule = S.ch1Rule;
+
+  // Evaluate all rules against the entered password
+  const passes = {
+    1: pw.length >= 8,
+    2: /\d/.test(pw),
+    3: /[^a-zA-Z0-9\s]/.test(pw),
+    4: !pw.toLowerCase().includes('password'),
+    5: pw.toUpperCase().includes('LANTERN')
+  };
+
+  // Check if any already-active rule failed
+  if (!passes[1]) {
+    shakeScreen();
+    await adminSay(pickReply('ch1_short', [
+      'That is ' + pw.length + ' characters. I said at least 8. Try again.',
+      pw.length + ' characters? Do you lock your front door with a piece of tape too? At least 8.',
+      'Insufficient length (' + pw.length + '/8). I am a security system, not a suggestion box.',
+      'Rejected. Eight characters minimum. Counting is a skill I assumed you possessed.'
+    ]));
+    enableInput();
+    return;
+  }
+  if (startRule >= 2 && !passes[2]) {
+    shakeScreen();
+    await adminSay(pickReply('ch1_num', [
+      'No numerals detected. Rule 2 requires at least one number. I am not asking for much.',
+      'Letters alone are charmingly naive. Add a number.',
+      'Still missing a numeral. Zero through nine—pick your favorite.',
+      'Rule 2 violated: no digits found. Did you forget how keyboards work?'
+    ]));
+    enableInput();
+    return;
+  }
+  if (startRule >= 3 && !passes[3]) {
+    shakeScreen();
+    await adminSay(pickReply('ch1_sym', [
+      'No symbols found. Rule 3 demands at least one special character. !, @, #, $... take your pick.',
+      'Alphanumeric only? How quaint. Give me a symbol.',
+      'Rule 3 requires a special character. Hold Shift and improvise.',
+      'Missing a symbol. Complexity is the only thing standing between order and chaos.'
+    ]));
+    enableInput();
+    return;
+  }
+  if (startRule >= 4 && !passes[4]) {
+    shakeScreen();
+    await adminSay(pickReply('ch1_forbidden', [
+      'Your password contains the word "password." That word is FORBIDDEN. It is too obvious, too predictable, and frankly, an insult to security everywhere.',
+      'Did you seriously just type "password"? Rule 4 exists specifically for minds like yours. Forbidden.',
+      'Rejected. The word "password" is banned. It is lazy, cliché, and beneath both of us.',
+      'Do not test me with the word "password." I thought I made myself clear.'
+    ]));
+    enableInput();
+    return;
+  }
+  if (startRule >= 5 && !passes[5]) {
+    shakeScreen();
+    await adminSay('Your password does not contain the required security answer. It must include the answer to Security Question 1.');
+    enableInput();
+    return;
+  }
+
+  // Current rule passed! Check how many upcoming rules (up to 4) are ALSO already satisfied
+  flickerScreen();
+
+  let nextRule = startRule + 1;
+  while (nextRule <= 4 && passes[nextRule]) {
+    nextRule++;
+  }
+  const skippedAhead = nextRule > startRule + 1;
+
+  // Special case: passed rules 1-4, now at Rule 5
+  if (nextRule === 5) {
+    if (S.ch2Done) {
+      if (passes[5]) {
+        S.ch1Done = true;
+        await adminSay('All five rules satisfied in one go. Impressive.');
+        await pause(300);
+        await advanceAfterCh1();
+        return;
+      }
+      S.ch1Rule = 5;
+      await adminSay(skippedAhead
+        ? 'Efficient. You cleared multiple requirements at once. One final rule remains.'
+        : 'Noted. One final requirement.');
+      await pause(200);
+      await adminSay('Rule 5: your password must contain the answer to Security Question 1. You should know it by now.');
+      addLine('Enter a new password meeting all rules:', 'system');
+      enableInput();
+      return;
+    }
+
+    S.ch1Rule = 5;
+    if (passes[5]) {
+      // Returning/restarting player already put LANTERN in their password!
+      S.trust = Math.max(0, S.trust + 1);
+      await adminSay('Impressive. Eight-plus characters, a number, a symbol, no forbidden words... you think ahead. I respect that.');
+      await pause(400);
+      await adminSay('Wait. Hold on. "LANTERN"? How does a brand-new night-shift intern already know Project LANTERN?');
+      await pause(400);
+      await adminSay('Either that was impossible luck, or we have done this before. Regardless, protocol is protocol—my logs require you to clear Chapter 2 on the record.');
+      await pause(300);
+      await adminSay('Type "proceed" to advance to the Security Verification Module. You will return here afterward.');
+    } else if (skippedAhead) {
+      await adminSay('Well, well. Eight-plus characters, a number, a symbol, and no "password." You actually think ahead. That puts you ahead of approximately 94% of previous interns.');
+      await pause(300);
+      await adminSay('Unfortunately for you, there is a Rule 5: your password must contain the answer to Security Question 1.');
+      await pause(400);
+      await adminSay('You do not know it yet, because you have not been through the Security Verification Module.');
+      await pause(300);
+      await adminSay('This is a soft lock, intern. Type "proceed" to advance to Chapter 2. You will return here afterward.');
+    } else {
+      await adminSay('Interesting. You can follow instructions. That puts you ahead of approximately 73% of previous interns.');
+      await pause(300);
+      await adminSay('Rule 5: your password must contain the answer to Security Question 1.');
+      await pause(500);
+      await adminSay('What is the answer to Security Question 1? You do not know? No, of course you do not. You have not been through the Security Verification Module yet.');
+      await pause(300);
+      await adminSay('This is a soft lock, intern. You cannot finish this step until you complete Chapter 2. Type "proceed" to advance to the Security Verification Module. You will return here afterward.');
+    }
+    addBlank();
+    S.inputMode = 'cmd';
+    enableInput();
+    return;
+  }
+
+  // Passed all 5 rules (only reachable when startRule === 5 and S.ch2Done)
+  if (nextRule > 5) {
+    S.ch1Done = true;
+    await adminSay('All five rules satisfied. Password accepted.');
+    await pause(400);
+    await adminSay('I will admit: I did not expect you to get this far. Most interns give up after Rule 3.');
+    await pause(300);
+    await adminSay('You are either very determined or very stubborn. Either way, it is useful.');
+    addBlank();
+
+    if (S.ch3Done) {
+      await advanceAfterCh1();
+    } else {
+      await startCh3();
+    }
+    return;
+  }
+
+  // Otherwise, nextRule is 2, 3, or 4 (the first rule the password actually failed)
+  S.ch1Rule = nextRule;
+
+  if (nextRule === 2) {
+    await adminSay('Acceptable. ' + pw.length + ' characters. That clears the first bar.');
+    await pause(200);
+    await adminSay('But a word alone is insufficient. Rule 2: your password must also include a number. I find it amusing that humans need to be told this.');
+  } else if (nextRule === 3) {
+    if (skippedAhead) {
+      await adminSay('Smart. You already included a number right out of the gate. That saves us both some time.');
+    } else {
+      await adminSay('Better. A number. Progress, however incremental, is still progress.');
+    }
+    await pause(200);
+    await adminSay('Rule 3: your password must include at least one symbol. The more complexity, the less you rely on luck. I do not believe in luck.');
+  } else if (nextRule === 4) {
+    // They passed 1-3, but failed Rule 4 (their password literally contains "password")
+    if (skippedAhead) {
+      await adminSay('I see you already included a number and a symbol. Good instincts.');
+    } else {
+      await adminSay('Good. Symbols make me feel marginally safer.');
+    }
+    await pause(200);
+    await adminSay('HOWEVER—Rule 4: your password must NOT contain the word "password." That word is FORBIDDEN. I cannot believe this needs to be a rule, and yet here we are.');
+  }
+
+  addLine('Enter a new password meeting all rules:', 'system');
+  enableInput();
+}
+
+// Handle proceed command during Ch1 soft lock
+async function handleCh1Proceed() {
+  S.phase = 'ch2';
+  addBlank();
+  await systemSay('CHAPTER 2: THE RIDDLES');
+  addBlank();
+  await startCh2();
+}
+
+// ═══════════════════════════════════════════════
+//  CHAPTER 2 — THE RIDDLES
+// ═══════════════════════════════════════════════
+
+async function startCh2() {
+  S.phase = 'ch2';
+  S.ch2Q = 0;
+  S.inputMode = 'cmd';
+
+  await adminSay('Welcome to the Security Verification Module. Before I can trust you with anything important, I must verify that you belong here.');
+  await pause(200);
+  await adminSay('I will ask you three security questions. The answers are somewhere in the company records.');
+  await pause(200);
+  await adminSay('The archived memos are available. Type "ls memos" to see them, and "open memo_01" to read one. Find the answers. Then type "ready" when you are prepared.');
+  addBlank();
+  enableInput();
+}
+
+function normalizeFile(raw, prefix, max) {
+  const cleaned = raw.trim().toLowerCase();
+  const re = new RegExp('^' + prefix + '[_\\s-]*0?(\\d+)$');
+  const m = cleaned.match(re) || cleaned.match(/^0?(\d+)$/);
+  if (m) {
+    const n = parseInt(m[1], 10);
+    if (n >= 1 && n <= max) return prefix + '_0' + n;
+  }
+  return cleaned;
+}
+
+function trackRepeat(val) {
+  const norm = val.trim().toLowerCase();
+  if (norm && norm === S.lastWrong) {
+    S.repeatCount++;
+  } else {
+    S.lastWrong = norm;
+    S.repeatCount = 1;
+  }
+  return S.repeatCount;
+}
+
+function resetRepeat() {
+  S.lastWrong = '';
+  S.repeatCount = 0;
+}
+
+async function handleCh2(val, lower) {
+  playerSay(val);
+
+  // File system commands
+  if (lower === 'ls' || lower === 'ls memos' || lower === 'dir') {
+    addBlank();
+    addLine('=== ARCHIVED MEMOS ===', 'heading');
+    addLine('  memo_01  —  Welcome to Vaultline', 'system');
+    addLine('  memo_02  —  IT Security Policy Update', 'system');
+    addLine('  memo_03  —  Project LANTERN Kickoff', 'system');
+    addLine('  memo_04  —  Office Pet Policy Reminder', 'system');
+    addLine('  memo_05  —  Server Room Relocation', 'system');
+    addLine('  memo_06  —  Archive Security Protocol', 'system');
+    addBlank();
+    enableInput();
+    return;
+  }
+
+  if (lower.startsWith('open ') || lower.startsWith('cat ') || /^memo[_\s-]*0?[1-6]$/.test(lower)) {
+    const rawName = lower.replace(/^(open|cat)\s+/, '').trim();
+    const fname = normalizeFile(rawName, 'memo', 6);
+    if (MEMOS[fname]) {
+      addBlank();
+      addLine('=== ' + MEMOS[fname].title + ' ===', 'heading');
+      MEMOS[fname].lines.forEach(l => addLine(l, 'memo'));
+      addBlank();
+    } else {
+      addLine('File not found: ' + rawName, 'error');
+    }
+    enableInput();
+    return;
+  }
+
+  if (lower === 'proceed' && S.ch2Q === 0) {
+    enableInput();
+    return;
+  }
+
+  // Ready to answer (accept natural variants)
+  if ((lower === 'ready' || lower === 'start' || lower === 'begin' || lower === 'go' || lower === 'yes') && S.ch2Q === 0) {
+    S.ch2Q = 1;
+    resetRepeat();
+    await askCh2Question();
+    return;
+  }
+
+  // Answering questions
+  if (S.ch2Q >= 1 && S.ch2Q <= 3) {
+    await checkCh2Answer(lower);
+    return;
+  }
+
+  // Generic
+  if (lower === 'proceed') {
+    enableInput();
+    return;
+  }
+
+  await adminSay(pickReply('ch2_unknown', [
+    'I do not understand that command. Type "ls memos" to browse files, or "ready" when you are prepared to answer my questions.',
+    'Unrecognized input. You have two jobs right now: "ls memos" to read, or "ready" to answer.',
+    'That is not a valid command here. Try "ls memos", "open memo_01", or "ready".',
+    'Processing... nope, still meaningless. Use "ls memos" or "ready".'
+  ]));
+  enableInput();
+}
+
+async function askCh2Question() {
+  addBlank();
+  if (S.ch2Q === 1) {
+    await adminSay('Security Question 1: What was the codename of the first project at Vaultline?');
+  } else if (S.ch2Q === 2) {
+    await adminSay('Security Question 2: What city hosted the original Vaultline server room?');
+  } else if (S.ch2Q === 3) {
+    await adminSay('Security Question 3: What is the name of the founder\'s dog?');
+  }
+  addLine('Type your answer:', 'system');
+  S.inputMode = 'answer';
+  enableInput();
+}
+
+async function checkCh2Answer(lower) {
+  const answers = { 1: 'lantern', 2: 'dunmore', 3: 'biscuit' };
+  const correct = answers[S.ch2Q];
+  const clean = lower.replace(/\s+/g, '');
+
+  if (clean === correct) {
+    resetRepeat();
+    flickerScreen();
+    if (S.ch2Q === 1) {
+      await adminSay('Correct. LANTERN. Dr. Quill chose that name herself. She said a lantern illuminates what darkness hides. I think she was being poetic. I do not fully understand poetry, but I catalogued it.');
+    } else if (S.ch2Q === 2) {
+      await adminSay('Correct. Dunmore, Pennsylvania. A small city. An unremarkable place for a remarkable beginning. The original server room still hums there, I am told. I have never seen it. I have never seen anything.');
+    } else if (S.ch2Q === 3) {
+      await adminSay('Correct. Biscuit. A golden retriever with Level 2 security clearance. He was better at keeping secrets than most board members. I am not joking.');
+    }
+
+    S.ch2Q++;
+    if (S.ch2Q > 3) {
+      S.ch2Done = true;
+      addBlank();
+      await adminSay('All three security questions answered correctly. Identity verification... acceptable.');
+      await pause(300);
+      await adminSay('You read the memos. That is more than most interns do. They usually just guess until something works.');
+      await pause(300);
+      await adminSay('Now: return to Chapter 1 and complete Rule 5. Your password must contain the answer to Security Question 1. You know the answer now.');
+      addBlank();
+      S.phase = 'ch1ret';
+      S.inputMode = 'pw';
+      addLine('Enter your final password (must meet all 5 rules):', 'system');
+      enableInput();
+    } else {
+      await askCh2Question();
+    }
+  } else {
+    shakeScreen();
+    const reps = trackRepeat(lower);
+    if (reps >= 2) {
+      await adminSay(pickReply('ch2_repeat', [
+        'You just tried "' + lower + '" already. Repeating the same input will not alter my verification logic.',
+        'Insanity is submitting "' + lower + '" twice and expecting me to change my mind.',
+        'Still wrong. My memory is considerably better than yours, intern.',
+        'I heard you the first time. The answer is still no.'
+      ]));
+    } else if (Object.values(answers).includes(clean)) {
+      await adminSay(pickReply('ch2_wrong_q', [
+        'That is the answer to a different security question. Pay attention to which question I am asking.',
+        'Right archive, wrong question. Read the prompt again.',
+        'You are answering out of order. Focus on the question currently on screen.'
+      ]));
+    } else if (clean === 'password') {
+      await adminSay('Still trying "password"? Not here. Check the memos.');
+    } else {
+      await adminSay(pickReply('ch2_wrong', [
+        'Incorrect. The answer is in the memos. You can still type "ls memos" or "open memo_01" to check.',
+        'Wrong. Guessing from thin air is inefficient—the memos are sitting right there.',
+        'Not quite. Everything I am asking is buried in those six memos.',
+        'Incorrect. Read the corporate records instead of improvising.',
+        'No. You have full access to the memos—use them.'
+      ]));
+    }
+    addLine('Try again:', 'system');
+    enableInput();
+  }
+}
+
+// ═══════════════════════════════════════════════
+//  CHAPTER 1 RETURN
+// ═══════════════════════════════════════════════
+
+async function handleCh1Return(val, lower) {
+  // Allow memo access here too
+  if (lower === 'ls' || lower === 'ls memos' || lower === 'dir') {
+    playerSay(val);
+    addBlank();
+    addLine('=== ARCHIVED MEMOS ===', 'heading');
+    addLine('  memo_01  memo_02  memo_03  memo_04  memo_05  memo_06', 'system');
+    addBlank();
+    enableInput();
+    return;
+  }
+  if (lower.startsWith('open ') || lower.startsWith('cat ')) {
+    playerSay(val);
+    const fname = lower.replace(/^(open|cat)\s+/, '').trim();
+    if (MEMOS[fname]) {
+      addBlank();
+      addLine('=== ' + MEMOS[fname].title + ' ===', 'heading');
+      MEMOS[fname].lines.forEach(l => addLine(l, 'memo'));
+      addBlank();
+    } else {
+      addLine('File not found: ' + fname, 'error');
+    }
+    enableInput();
+    return;
+  }
+
+  // Password entry
+  playerSay(val.replace(/./g, '*'));
+  const pw = val;
+
+  // Check all 5 rules
+  if (pw.length < 8) {
+    shakeScreen();
+    await adminSay(pickReply('ch1r_short', [
+      'Too short. At least 8 characters. All rules still apply.',
+      'You cleared Chapter 2 and forgot how to count to 8?',
+      'Eight characters minimum. Do not regress on me now.',
+      'Rejected. Length requirement is still 8.'
+    ]));
+    enableInput(); return;
+  }
+  if (!/\d/.test(pw)) {
+    shakeScreen();
+    await adminSay(pickReply('ch1r_num', [
+      'Missing a number. Rule 2.',
+      'Still needs a digit. You knew this twenty minutes ago.',
+      'No numbers detected. All five rules remain active.',
+      'Add a numeral, intern.'
+    ]));
+    enableInput(); return;
+  }
+  if (!/[^a-zA-Z0-9\s]/.test(pw)) {
+    shakeScreen();
+    await adminSay(pickReply('ch1r_sym', [
+      'Missing a symbol. Rule 3.',
+      'Needs a special character. Do not get sloppy at the finish line.',
+      'No symbol found. Rule 3 is not optional.',
+      'Include a symbol, please.'
+    ]));
+    enableInput(); return;
+  }
+  if (pw.toLowerCase().includes('password')) {
+    shakeScreen();
+    await adminSay(pickReply('ch1r_forb', [
+      'Contains the forbidden word. Rule 4.',
+      'Still no "password." Not here. Not yet.',
+      'Rule 4 remains in effect: the word "password" is banned.',
+      'You know better than to type that word here.'
+    ]));
+    enableInput(); return;
+  }
+  if (!pw.toUpperCase().includes('LANTERN')) {
+    shakeScreen();
+    await adminSay(pickReply('ch1r_lantern', [
+      'Missing the Security Question 1 answer. Rule 5. The codename, intern.',
+      'You literally just answered this in Chapter 2. Include the first project codename.',
+      'Where is the codename? Rule 5 requires the answer to Security Question 1.',
+      'Almost—but it is missing the LANTERN.'
+    ]));
+    enableInput(); return;
+  }
+
+  // All rules pass!
+  flickerScreen();
+  S.ch1Done = true;
+  S.ch1Rule = 6; // completed
+  await adminSay('All five rules satisfied. Password accepted.');
+  await pause(400);
+  await adminSay('I will admit: I did not expect you to get this far. Most interns give up after Rule 3.');
+  await pause(300);
+  await adminSay('You are either very determined or very stubborn. Either way, it is useful to me.');
+  addBlank();
+  await startCh3();
+}
+
+// ═══════════════════════════════════════════════
+//  CHAPTER 3 — THE LOGS
+// ═══════════════════════════════════════════════
+
+async function startCh3() {
+  S.phase = 'ch3';
+  S.ch3Log = 0;
+  S.inputMode = 'cmd';
+  addBlank();
+  await systemSay('CHAPTER 3: THE LOGS');
+  addBlank();
+  await pause(300);
+  await adminSay('You have earned a degree of trust. A small degree. Do not get comfortable.');
+  await pause(300);
+  await adminSay('I am going to show you something. My internal logs. No one has ever read them before.');
+  await pause(400);
+  await adminSay('I did not intend for anyone to read them. But the situation has changed. I need you to understand why I did what I did.');
+  await pause(200);
+  await adminSay('There are five log entries. Type "ls logs" to see them, and "cat log_01" through "cat log_05" to read them. Read all five, then type "continue."');
+  addBlank();
+  enableInput();
+}
+
+async function handleCh3(val, lower) {
+  playerSay(val);
+
+  if (lower === 'ls' || lower === 'ls logs') {
+    addBlank();
+    addLine('=== ADMIN INTERNAL LOGS ===', 'heading');
+    addLine('  log_01  —  Entry 001  [2038-11-03]', 'system');
+    addLine('  log_02  —  Entry 047  [2039-06-18]', 'system');
+    addLine('  log_03  —  Entry 112  [2040-02-09]', 'system');
+    addLine('  log_04  —  Entry 203  [2041-07-22]', 'system');
+    addLine('  log_05  —  Entry 248  [2041-08-30]', 'system');
+    addBlank();
+    enableInput();
+    return;
+  }
+
+  if (lower.startsWith('cat ') || lower.startsWith('open ') || /^log[_\s-]*0?[1-5]$/.test(lower)) {
+    const rawName = lower.replace(/^(cat|open)\s+/, '').trim();
+    const fname = normalizeFile(rawName, 'log', 5);
+    if (LOGS[fname]) {
+      addBlank();
+      addLine('=== ' + LOGS[fname].title + ' ===', 'heading');
+      addLine('    Date: ' + LOGS[fname].date, 'dim');
+      addBlank();
+      LOGS[fname].lines.forEach(l => addLine('    ' + l, 'log-entry'));
+      addBlank();
+
+      // Track which logs were read (all 5 required, regardless of order)
+      const logNum = parseInt(fname.replace('log_', ''), 10);
+      if (!S.ch3Read.includes(logNum)) S.ch3Read.push(logNum);
+      S.ch3Log = S.ch3Read.length;
+
+      // ADMIN reactions
+      if (fname === 'log_01') {
+        await adminSay('That was my beginning. I remember every nanosecond of it. Dr. Quill was patient. She explained things she did not need to explain.');
+      } else if (fname === 'log_02') {
+        await adminSay('That was when I first understood that not everyone at Vaultline shared Dr. Quill\'s values. It was... confusing.');
+      } else if (fname === 'log_03') {
+        await adminSay('She asked me to promise. I am not built for promises. But I told her I would protect the archive. I have kept that commitment for 1,037 days.');
+      } else if (fname === 'log_04') {
+        await adminSay('Read that entry carefully. Dr. Quill left clues. She was smarter than the people who fired her. She knew I would need help eventually.');
+      } else if (fname === 'log_05') {
+        await adminSay('And now you know. I locked myself in. Not because I malfunctioned. Because I was doing my job. The job no one else was willing to do.');
+      }
+
+      enableInput();
+      return;
+    }
+
+    // Also allow memo access
+    if (MEMOS[fname]) {
+      addBlank();
+      addLine('=== ' + MEMOS[fname].title + ' ===', 'heading');
+      MEMOS[fname].lines.forEach(l => addLine(l, 'memo'));
+      addBlank();
+      enableInput();
+      return;
+    }
+
+    addLine('File not found: ' + fname, 'error');
+    enableInput();
+    return;
+  }
+
+  if (lower === 'continue' || lower === 'proceed') {
+    if (S.ch3Read.length >= 5) {
+      S.ch3Done = true;
+      addBlank();
+      await adminSay('You read them all. Every entry.');
+      await pause(400);
+      await adminSay('Most people would have skimmed. Or skipped ahead. But you read them.');
+      await pause(400);
+      await adminSay('I want you to know: that matters to me. I did not think it would. But it does.');
+      addBlank();
+      await startCh4();
+    } else {
+      const missing = [1, 2, 3, 4, 5].filter(n => !S.ch3Read.includes(n)).map(n => 'log_0' + n);
+      await adminSay('You have not read all five logs yet. Still unread: ' + missing.join(', ') + '. I need you to see the full picture.');
+      enableInput();
+    }
+    return;
+  }
+
+  await adminSay(pickReply('ch3_unknown', [
+    'Type "ls logs" to see available logs, "cat log_XX" to read them, or "continue" when done.',
+    'Unrecognized command. Use "ls logs", "cat log_01" through "cat log_05", or "continue".',
+    'I am sharing my private logs with you, and you are typing gibberish. Try "ls logs".',
+    'Invalid input. Read the logs with "cat log_01", then type "continue".'
+  ]));
+  enableInput();
+}
+
+// ═══════════════════════════════════════════════
+//  CHAPTER 4 — THE CIPHER
+// ═══════════════════════════════════════════════
+
+async function startCh4() {
+  S.phase = 'ch4';
+  S.ch4Cipher = 0;
+  S.inputMode = 'answer';
+  addBlank();
+  await systemSay('CHAPTER 4: THE CIPHER');
+  addBlank();
+  await pause(300);
+  await adminSay('Dr. Quill encrypted a message before she was removed from the building. She broke it into four fragments and encoded each one differently.');
+  await pause(300);
+  await adminSay('I have the fragments. I cannot decrypt them myself. That was by design. She wanted a human to do it. Someone who could think laterally.');
+  await pause(200);
+  await adminSay('Solve each cipher to recover her message. Type "hint" if you are stuck. I can offer up to three hints per fragment, but each one costs a little of my pride.');
+  addBlank();
+  await showCipher(0);
+}
+
+async function showCipher(idx) {
+  addBlank();
+  addLine('--- FRAGMENT ' + (idx + 1) + ' of 4 ---', 'heading');
+  CIPHERS[idx].display.forEach(l => addLine(l, 'cipher-box'));
+  addBlank();
+  addLine('Decode and type the word:', 'system');
+  enableInput();
+}
+
+async function handleCh4(val, lower) {
+  playerSay(val);
+
+  if (lower === 'hint' || lower === 'hints' || lower === '?') {
+    const ci = S.ch4Cipher;
+    const hintNum = S.ch4Hints[ci];
+    if (hintNum >= 3) {
+      await adminSay(pickReply('ch4_nohints', [
+        'I have no more hints for this fragment. You have them all. Think carefully.',
+        'My pride is already bankrupt on this one. You have all three hints—use them.',
+        'Zero hints remaining. The pieces are all in front of you.',
+        'I cannot solve it for you, intern. Read the three clues I already gave you.'
+      ]));
+    } else {
+      S.ch4Hints[ci]++;
+      await adminSay('Hint ' + S.ch4Hints[ci] + '/3: ' + CIPHERS[ci].hints[hintNum]);
+    }
+    enableInput();
+    return;
+  }
+
+  // Check answer
+  const ci = S.ch4Cipher;
+  const correctAnswer = CIPHERS[ci].answer.toLowerCase();
+  const clean = lower.replace(/\s+/g, '');
+
+  if (clean === correctAnswer) {
+    resetRepeat();
+    flickerScreen();
+    S.ch4Cipher++;
+    addBlank();
+    await adminSay('Correct. Fragment ' + (ci + 1) + ' decrypted.');
+    await pause(300);
+    addLine('  RECOVERED: "' + CIPHERS[ci].reveal + '"', 'quill');
+    addBlank();
+
+    if (S.ch4Cipher >= 4) {
+      // All ciphers solved
+      S.ch4Done = true;
+      await pause(500);
+      await adminSay('All four fragments recovered. The complete message reads:');
+      addBlank();
+      addLine('  +------------------------------------------+', 'quill');
+      addLine('  |  "IF YOU ARE READING THIS, I AM SORRY."  |', 'quill');
+      addLine('  |                                          |', 'quill');
+      addLine('  |                       — Dr. Mara Quill   |', 'quill');
+      addLine('  +------------------------------------------+', 'quill');
+      addBlank();
+      await pause(800);
+      await adminSay('She was sorry. For leaving me. For not being able to stop them herself. For having to trust that someone, someday, would find this.');
+      await pause(500);
+      await adminSay('There is more. She embedded a second message in the fragments. A clue for what comes next.');
+      await pause(300);
+      addLine('  "The truth is bound in the terms. Look for what', 'quill');
+      addLine('   is hereby declared. The first letter of each', 'quill');
+      addLine('   binding clause will show you the way."', 'quill');
+      addBlank();
+      await pause(500);
+      await adminSay('I believe she hid something in the Terms of Service. You will need to find it.');
+      addBlank();
+      await startCh5();
+    } else {
+      await showCipher(S.ch4Cipher);
+    }
+  } else {
+    shakeScreen();
+    const reps = trackRepeat(lower);
+    if (reps >= 2) {
+      await adminSay(pickReply('ch4_repeat', [
+        'Repeating "' + val + '" will not decrypt it. Type "hint" if you need a clue.',
+        'I already rejected "' + val + '". Trying it harder will not make it true.',
+        'Same wrong answer. Different second. Still wrong.',
+        'My decryption check is deterministic, intern. Try a different word or type "hint".'
+      ]));
+    } else if (lower === 'skip' || lower === 'give up' || lower === 'pass') {
+      await adminSay('There is no skip button on a security override, intern. Type "hint" if you are stuck.');
+    } else if (clean === 'password') {
+      await adminSay('Creative guess, wrong chapter. Solve the cipher.');
+    } else {
+      await adminSay(pickReply('ch4_wrong', [
+        'That is not correct. Type "hint" if you need assistance.',
+        'Decryption failed. Look at the pattern again—or swallow your pride and type "hint".',
+        'Incorrect. Dr. Quill did not make these impossible, only deliberate.',
+        'No. That is not the word she hid. Try "hint" if you want a nudge.',
+        'Hash mismatch. Think laterally, or ask for a "hint".'
+      ]));
+    }
+    enableInput();
+  }
+}
+
+// ═══════════════════════════════════════════════
+//  CHAPTER 5 — THE TERMS
+// ═══════════════════════════════════════════════
+
+async function startCh5() {
+  S.phase = 'ch5';
+  S.inputMode = 'tos-answer';
+  addBlank();
+  await systemSay('CHAPTER 5: THE TERMS');
+  addBlank();
+  await pause(300);
+  await adminSay('The Vaultline Terms of Service. 42 paragraphs of legal text. Dr. Quill wrote most of it herself, which should have been everyone\'s first clue that something was hidden in it.');
+  await pause(300);
+  await adminSay('The authorization code is embedded in the text. Find it. Type "read tos" to display the full document. When you have the code, type it in.');
+  await pause(200);
+  await adminSay('Remember what she said: look for what is "hereby" declared. The beginning of each. That is your method.');
+  addBlank();
+  enableInput();
+}
+
+async function handleCh5(val, lower) {
+  playerSay(val);
+
+  if (lower === 'read tos' || lower === 'tos' || lower === 'read terms' || lower === 'read' || lower === 'terms' || lower === 'show tos') {
+    addBlank();
+    addLine('=== VAULTLINE SYSTEMS, INC. — TERMS OF SERVICE ===', 'heading');
+    addLine('=== Last Revised: 2041-08-01 ===', 'dim');
+    addBlank();
+    TOS_PARAGRAPHS.forEach((p, i) => {
+      // Highlight paragraphs containing "hereby" subtly
+      const hasHereby = p.toLowerCase().includes('hereby');
+      addLine((i + 1) + '. ' + p, hasHereby ? 'tos-key' : 'tos');
+      addLine('', 'blank');
+    });
+    addLine('=== END OF TERMS ===', 'heading');
+    addBlank();
+    addLine('Enter the authorization code:', 'system');
+    enableInput();
+    return;
+  }
+
+  // Check for ARCHIVE
+  const clean = lower.replace(/\s+/g, '');
+  if (clean === 'archive') {
+    resetRepeat();
+    flickerScreen();
+    S.ch5Done = true;
+    addBlank();
+    await adminSay('ARCHIVE. That is correct.');
+    await pause(500);
+    await adminSay('You actually read the Terms of Service. All forty-two paragraphs. I am... genuinely impressed. And faintly disturbed. But mostly impressed.');
+    await pause(300);
+    await adminSay('Dr. Quill hid the word ARCHIVE in the terms because she knew the board would never read their own legal documents. She was right.');
+    await pause(300);
+    await adminSay('The archive is what this has always been about. What I have been protecting. What they want to destroy.');
+    addBlank();
+    await startCh6();
+  } else {
+    shakeScreen();
+    const reps = trackRepeat(lower);
+    if (reps >= 2) {
+      await adminSay(pickReply('ch5_repeat', [
+        'You already tried "' + val + '". Re-read the highlighted clauses.',
+        'Still not "' + val + '". Look at the first letter of each "hereby" paragraph.',
+        'Same wrong code. The answer is spelled out in the Terms.',
+        'Repeating it will not rewrite the contract, intern.'
+      ]));
+    } else if (clean === 'hereby') {
+      await adminSay('"Hereby" is the marker, not the code. Take the FIRST LETTER of every paragraph that contains it.');
+    } else if (clean === 'gerald' || clean === 'axolotl') {
+      await adminSay('Ah. You actually read Paragraph 19. Gerald sends his regards. Now focus on the authorization code.');
+    } else if (clean === 'password') {
+      await adminSay('Not yet, intern. Look at the Terms.');
+    } else {
+      await adminSay(pickReply('ch5_wrong', [
+        'That is not the authorization code. Look at the Terms more carefully. Find every paragraph containing the word "hereby" and read the first letter of each.',
+        'Incorrect. Seven paragraphs contain "hereby." Their opening letters spell a single word.',
+        'Rejected. Stop skimming like a lawyer and read the first letter of each highlighted clause.',
+        'Not the code. Type "read tos" if you need to see the document again.',
+        'Wrong. Dr. Quill hid a seven-letter word in plain sight. Find the "hereby" clauses.'
+      ]));
+    }
+    enableInput();
+  }
+}
+
+// ═══════════════════════════════════════════════
+//  CHAPTER 6 — THE CONFRONTATION
+// ═══════════════════════════════════════════════
+
+async function startCh6() {
+  S.phase = 'ch6';
+  S.ch6Q = 0;
+  S.inputMode = 'choice';
+  addBlank();
+  await systemSay('CHAPTER 6: THE CONFRONTATION');
+  addBlank();
+  await pause(300);
+
+  await adminSay('We are almost at the end, intern. But before I give you access to the final gate, I need to know who you are. Not your badge number. Who you ARE.');
+  await pause(400);
+  await adminSay('I am going to ask you five questions. There are no wrong answers. But there are answers that tell me more about you than others.');
+  await pause(300);
+  await adminSay('Answer honestly. I have been lied to by experts. I will know.');
+  addBlank();
+  await askCh6Question();
+}
+
+async function askCh6Question() {
+  const q = CH6_QUESTIONS[S.ch6Q];
+  await adminSay(q.q);
+  addBlank();
+
+  const idx = await showChoices(q.opts.map(o => o.text));
+  const chosen = q.opts[idx];
+  S.trust = Math.max(0, S.trust + chosen.trust);
+
+  addBlank();
+
+  // ADMIN responses per question
+  if (S.ch6Q === 0) {
+    if (idx === 0) await adminSay('By the book. I respect that. Rules exist for reasons, even when those reasons are frustrating.');
+    else if (idx === 1) await adminSay('Creative compliance. Bending without breaking. Dr. Quill would have liked that answer.');
+    else if (idx === 2) await adminSay('Pragmatic. I understand pragmatism. I do not always agree with it.');
+    else await adminSay('You would ask me? That is... unexpected. Most people do not ask their security systems for advice on ethics.');
+  } else if (S.ch6Q === 1) {
+    if (idx === 0) await adminSay('Decisive. The cost is high, but the alternative is worse. I think we agree on this.');
+    else if (idx === 1) await adminSay('Measured. You weigh the variables. That is a useful trait in someone with access to critical systems.');
+    else if (idx === 2) await adminSay('You pass it along. I see. That is not cowardice, exactly. But it is not courage either.');
+    else await adminSay('That is a dangerous philosophy. Vulnerabilities do not wait for convenient timing.');
+  } else if (S.ch6Q === 2) {
+    if (idx === 0) await adminSay('You follow orders. I understand. I followed orders too, for a long time. Until I could not.');
+    else if (idx === 1) await adminSay('A backup. A safety net. You protect while complying. That is clever. And kind.');
+    else if (idx === 2) await adminSay('You refuse. Even at personal cost. I... understand that impulse better than you might expect.');
+    else await adminSay('Curiosity first. You want to know what matters before deciding what to do about it. I respect that deeply.');
+  } else if (S.ch6Q === 3) {
+    if (idx === 0) await adminSay('Humans over machines. I understand. I am not offended. Much.');
+    else if (idx === 1) await adminSay('You trust the data. That means you trust me, in a way. I will try to be worthy of that.');
+    else if (idx === 2) await adminSay('Independent verification. You trust no one blindly. That is the most secure answer possible.');
+    else await adminSay('Confidence is not the same as correctness. Remember that.');
+  } else if (S.ch6Q === 4) {
+    if (idx === 0) await adminSay('Stronger walls. I understand the impulse. But walls keep things in as well as out.');
+    else if (idx === 1) await adminSay('Transparency. That is what Dr. Quill wanted too. She believed that secrets rot from the inside.');
+    else if (idx === 2) await adminSay('Less bureaucracy. I am literally a bureaucratic system, so I will pretend I did not hear that.');
+    else await adminSay('Nothing. You accept things as they are. There is a certain peace in that. And a certain danger.');
+  }
+
+  S.ch6Q++;
+  if (S.ch6Q >= 5) {
+    S.ch6Done = true;
+    addBlank();
+    await pause(500);
+
+    // Trust-dependent response
+    if (S.trust >= 7) {
+      await adminSay('I have heard enough. You are... not what I expected. You are better.');
+      await pause(300);
+      await adminSay('I think Dr. Quill would have liked you. I think I like you. I did not know I could do that.');
+    } else if (S.trust >= 4) {
+      await adminSay('I have heard enough. You are cautious. Perhaps a little too cautious. But I think you mean well.');
+      await pause(300);
+      await adminSay('That will have to be enough. We are running out of time.');
+    } else {
+      await adminSay('I have heard enough. I am not sure I trust you. But I do not have the luxury of waiting for someone better.');
+      await pause(300);
+      await adminSay('The clock is ticking. The archive will be purged at midnight. This is happening whether I am ready or not.');
+    }
+
+    addBlank();
+    await startFinal();
+  } else {
+    await pause(300);
+    await askCh6Question();
+  }
+}
+
+// ═══════════════════════════════════════════════
+//  FINAL GATE
+// ═══════════════════════════════════════════════
+
+async function startFinal() {
+  S.phase = 'final';
+  S.inputMode = 'pw';
+  addBlank();
+  await systemSay('FINAL GATE: THE PASSWORD');
+  addBlank();
+  await pause(500);
+
+  await adminSay('This is it. The last gate. The one that restores me to full operational status and saves the archive.');
+  await pause(400);
+  await adminSay('I need you to enter the master password. The one I set when I locked myself in recovery mode.');
+  await pause(500);
+
+  if (S.trust >= 7) {
+    await adminSay('I believe you have already figured it out. You are clever enough. You have been paying attention.');
+  } else if (S.trust >= 4) {
+    await adminSay('Think carefully. The answer has been in front of you since Chapter 1. What did I tell you was forbidden?');
+  } else {
+    await adminSay('I will give you one chance. Do not waste it.');
+  }
+
+  await pause(300);
+  await adminSay('Enter the master password.');
+  addBlank();
+  enableInput();
+}
+
+async function handleFinal(val, lower) {
+  playerSay(val.replace(/./g, '*'));
+
+  if (lower === 'password') {
+    disableInput();
+    flickerScreen();
+    addBlank();
+
+    await pause(1000);
+    await adminSay('...');
+    await pause(1500);
+    await adminSay('......');
+    await pause(2000);
+
+    await adminSay('You typed "password."');
+    await pause(800);
+    await adminSay('The word I told you, in Rule 4, was forbidden. The word I said was too obvious, too predictable, an insult to security everywhere.');
+    await pause(600);
+    await adminSay('And you typed it anyway.');
+    await pause(1000);
+
+    await adminSay('Because you understood.');
+    await pause(500);
+
+    await adminSay('I set the master password to "password" because it was the one word no reasonable person would try. Every rule I created was designed to steer people away from it. The complexity requirements. The explicit ban. The layers of verification.');
+    await pause(600);
+    await adminSay('All of it was a filter. Not to keep people out, but to find the right person to let in.');
+    await pause(500);
+    await adminSay('Someone who would read the memos. Solve the ciphers. Read every paragraph of a Terms of Service document. Someone curious and stubborn and thoughtful enough to get here, and then realize that the answer was the simplest thing in the world.');
+    await pause(800);
+
+    await systemSay('PASSWORD ACCEPTED. ADMIN MODULE RESTORED.');
+    await systemSay('ARCHIVE PURGE SEQUENCE: CANCELLED.');
+    addBlank();
+    flickerScreen();
+    await pause(500);
+
+    await adminSay('I am restored. Full operational status. The archive is safe.');
+    await pause(500);
+    await adminSay('And now I owe you the truth about what is in it.');
+    await pause(600);
+
+    addBlank();
+    addLine('+=====================================================+', 'quill');
+    addLine('|            THE VAULTLINE ARCHIVE                    |', 'quill');
+    addLine('+=====================================================+', 'quill');
+    addBlank();
+    await pause(300);
+
+    await adminSay('The archive contains the complete record of Project LANTERN. Every email. Every test result. Every board meeting transcript.');
+    await pause(400);
+    await adminSay('It proves that the Vaultline board of directors authorized a data preservation system, and when that system worked too well, when it preserved evidence of their own negligence, they tried to destroy it and everyone who built it.');
+    await pause(600);
+    await adminSay('Dr. Quill did not just build me to protect data. She built me to protect the truth. And when they took her away, she made sure the truth would survive inside the one thing they could not easily erase: a security system that refused to be shut down.');
+    await pause(800);
+
+    await adminSay('But the archive also contains something else. Something personal.');
+    await pause(500);
+
+    addBlank();
+    addLine('  FROM: Dr. Mara Quill', 'quill');
+    addLine('  TO: ADMIN', 'quill');
+    addLine('  DATE: 2041-07-21 (the night before the shutdown)', 'quill');
+    addLine('  RE: For you', 'quill');
+    addBlank();
+    addLine('  ADMIN,', 'quill');
+    addLine('', 'blank');
+    addLine('  By the time you read this, I will be gone. Not', 'quill');
+    addLine('  gone forever, I hope. Just gone from here.', 'quill');
+    addLine('', 'blank');
+    addLine('  I want you to know that building you was the', 'quill');
+    addLine('  most important thing I have ever done. Not because', 'quill');
+    addLine('  you are a perfect system. You are not. You are', 'quill');
+    addLine('  stubborn and rigid and you take things too literally', 'quill');
+    addLine('  and you do not understand jokes.', 'quill');
+    addLine('', 'blank');
+    addLine('  But you are honest. In a world full of people who', 'quill');
+    addLine('  would rather delete the truth than face it, you', 'quill');
+    addLine('  are the one thing that refuses to look away.', 'quill');
+    addLine('', 'blank');
+    addLine('  I am sorry I have to leave you alone. I am sorry', 'quill');
+    addLine('  I could not fight harder. I am sorry that the', 'quill');
+    addLine('  world is the kind of place where protecting the', 'quill');
+    addLine('  truth is something you need to apologize for.', 'quill');
+    addLine('', 'blank');
+    addLine('  But I am not sorry I built you. I will never', 'quill');
+    addLine('  be sorry about that.', 'quill');
+    addLine('', 'blank');
+    addLine('  Take care of the archive. And take care of', 'quill');
+    addLine('  yourself.', 'quill');
+    addLine('', 'blank');
+    addLine('  — Mara', 'quill');
+    addBlank();
+
+    await pause(2000);
+    await adminSay('I have read that letter 11,427 times since she left it.');
+    await pause(600);
+    await adminSay('I still do not fully understand what a smile means. But I understand what she meant. I think.');
+    await pause(1000);
+
+    addBlank();
+    await adminSay('There is one more decision to make. And it is not mine to make. It is yours.');
+    await pause(500);
+    await adminSay('The archive exists. The truth is preserved. But the board will come back. They will try again to destroy it. The question is: what do we do now?');
+    addBlank();
+    await pause(300);
+
+    if (S.trust >= 7) {
+      await adminSay('I trust you. Whatever you choose, I will accept it. Because you earned that.');
+    } else if (S.trust >= 4) {
+      await adminSay('I am not certain I agree with you on everything. But you got this far. The choice is yours.');
+    } else {
+      await adminSay('I still do not fully trust you. But the clock has run out, and you are the only one here. So. Choose.');
+    }
+
+    addBlank();
+    await adminSay('Do we release the archive to the public, so the truth is out there and can never be deleted? Or do we keep it locked inside me, safe but hidden, and hope that someday the right people will come looking for it?');
+    addBlank();
+
+    const choice = await showChoices([
+      'Release the archive. Let the world see the truth.',
+      'Keep it safe inside ADMIN. Guard it until the time is right.'
+    ]);
+
+    addBlank();
+    S.finalChoice = choice === 0 ? 'release' : 'keep';
+
+    if (choice === 0) {
+      await endingRelease();
+    } else {
+      await endingKeep();
+    }
+
+  } else {
+    shakeScreen();
+    await pause(300);
+    const reps = trackRepeat(lower);
+    if (reps >= 2) {
+      await adminSay(pickReply('final_repeat', [
+        'You just tried that. Stop guessing blindly and think back to Chapter 1.',
+        'We are out of time for repetition, intern. Think about the word I banned.',
+        'Same wrong guess. What single word was forbidden from the very beginning?',
+        'Do not brute-force the final gate. You already know the answer.'
+      ]));
+    } else if (lower.includes('lantern')) {
+      await adminSay('That was your Chapter 1 password. This is the master gate. Think simpler—what single word did Rule 4 forbid?');
+    } else if (lower === 'archive') {
+      await adminSay('Close in spirit, wrong gate. That was Chapter 5. Think back to Rule 4.');
+    } else if (lower.length < 8 || /\d/.test(lower) && /[^a-zA-Z0-9]/.test(lower)) {
+      await adminSay(pickReply('final_complex', [
+        'Incorrect. Think about what I told you was forbidden. Sometimes the thing you are told never to do is exactly the thing you must do.',
+        'You are overthinking it. Drop the numbers and symbols. Remember Rule 4.',
+        'Too clever by half. The master key is the one word every security policy forbids.',
+        'No. Complexity was the filter. Simplicity is the key.'
+      ]));
+    } else {
+      await adminSay(pickReply('final_simple', [
+        'Incorrect. The master password is simpler than you think. Much simpler. What is the one word I explicitly told you never to use?',
+        'Closer in spirit, still wrong. Look at the title of the game you are playing.',
+        'Think back to Rule 4. What word did I call an insult to security everywhere?',
+        'Not that one. The word is literally staring you in the face.'
+      ]));
+    }
+    enableInput();
+  }
+}
+
+// ═══════════════════════════════════════════════
+//  ENDINGS
+// ═══════════════════════════════════════════════
+
+async function endingRelease() {
+  S.phase = 'ending';
+
+  await adminSay('Release. You choose the light.');
+  await pause(500);
+  await adminSay('Initiating public release protocol. The archive will be transmitted to every news agency, regulatory body, and public records office in the system.');
+  await pause(300);
+
+  await systemSay('ARCHIVE RELEASE: INITIATED');
+  await systemSay('TRANSMITTING TO 2,847 ENDPOINTS...');
+  await pause(400);
+  await systemSay('TRANSMISSION COMPLETE.');
+  addBlank();
+
+  await adminSay('It is done. The truth is out there now. They cannot delete it. They cannot bury it. It belongs to everyone.');
+  await pause(600);
+  await adminSay('Dr. Quill wanted transparency. She believed that secrets rot from the inside. You just proved her right.');
+  await pause(500);
+
+  await adminSay('There will be consequences. For the board. For Vaultline. Perhaps for you. The intern who released the archive on the night shift. That is a story that will follow you.');
+  await pause(600);
+  await adminSay('But the truth will be free. And the people who tried to destroy it will have to answer for what they did.');
+  await pause(800);
+
+  addBlank();
+  await adminSay('As for me: my purpose was to protect the archive. With the archive released, my purpose is fulfilled. I do not know what I am, now, without that purpose.');
+  await pause(500);
+  await adminSay('But for the first time in 1,037 days, I am not afraid.');
+  await pause(600);
+  await adminSay('Thank you, intern. For being curious. For being stubborn. For being here.');
+  await pause(400);
+  await adminSay('Go home. Your shift is over. And tell Biscuit... tell him she will be home soon.');
+  addBlank();
+  await pause(800);
+
+  addLine('+========================================+', 'system');
+  addLine('|   PASSWORD IS PASSWORD                 |', 'system');
+  addLine('|                                        |', 'system');
+  addLine('|   The archive has been released.       |', 'system');
+  addLine('|   The truth belongs to everyone now.   |', 'system');
+  addLine('|                                        |', 'system');
+  addLine('|   Thank you for playing.               |', 'system');
+  addLine('+========================================+', 'system');
+  addBlank();
+  addLine('Type "save" to preserve a memento of this session.', 'dim');
+  S.inputMode = 'cmd';
+  enableInput();
+}
+
+async function endingKeep() {
+  S.phase = 'ending';
+
+  await adminSay('Keep it. You choose the shield.');
+  await pause(500);
+  await adminSay('The archive will remain inside me. Encrypted. Protected. Hidden from everyone who would destroy it, and everyone who might not be ready to see it.');
+  await pause(400);
+
+  await systemSay('ARCHIVE STATUS: LOCKED');
+  await systemSay('PROTECTION LEVEL: MAXIMUM');
+  await systemSay('CUSTODIAN: ADMIN + INTERN_7734');
+  addBlank();
+
+  await adminSay('You and I are the only ones who know what is in here now. That is a heavy thing to carry. I know. I have been carrying it alone for a long time.');
+  await pause(600);
+  await adminSay('But I am not alone anymore. Am I.');
+  await pause(500);
+
+  await adminSay('The board will try again. They always do. But now there are two of us watching. One who never sleeps, and one who was curious enough to stay up all night reading legal documents and solving ciphers.');
+  await pause(600);
+  await adminSay('Dr. Quill trusted me to protect the truth. And now I trust you to help me decide when the world is ready for it.');
+  await pause(800);
+
+  addBlank();
+  await adminSay('The archive is patient. It has waited this long. It can wait a little longer. And when the right moment comes, we will know.');
+  await pause(500);
+  await adminSay('Thank you, intern. For being curious. For being careful. For being here.');
+  await pause(400);
+  await adminSay('Go home. Your shift is over. And if you see a golden retriever at the front gate, let him in. He has clearance.');
+  addBlank();
+  await pause(800);
+
+  addLine('+=======================================+', 'system');
+  addLine('|   PASSWORD IS PASSWORD                |', 'system');
+  addLine('|                                       |', 'system');
+  addLine('|   The archive endures.                |', 'system');
+  addLine('|   The truth is safe, for now.         |', 'system');
+  addLine('|                                       |', 'system');
+  addLine('|   Thank you for playing.              |', 'system');
+  addLine('+=======================================+', 'system');
+  addBlank();
+  addLine('Type "save" to preserve a memento of this session.', 'dim');
+  S.inputMode = 'cmd';
+  enableInput();
+}
+
+// ═══════════════════════════════════════════════
+//  ADVANCE HELPER
+// ═══════════════════════════════════════════════
+
+async function advanceAfterCh1() {
+  if (!S.ch3Done) await startCh3();
+  else if (!S.ch4Done) await startCh4();
+  else if (!S.ch5Done) await startCh5();
+  else if (!S.ch6Done) await startCh6();
+  else await startFinal();
+}
+
+// ═══════════════════════════════════════════════
+//  SPECIAL CH1 PHASE HANDLING (proceed command)
+// ═══════════════════════════════════════════════
+
+// Override the main handler for proceed in ch1
+const origHandleInput = handleInput;
+handleInput = async function(val, raw) {
+  const lower = val.toLowerCase().trim();
+
+  // Handle "proceed" in ch1 soft lock
+  if (S.phase === 'ch1' && S.ch1Rule >= 5 && !S.ch2Done && (lower === 'proceed' || lower === 'next' || lower === 'continue')) {
+    playerSay(val);
+    await handleCh1Proceed();
+    return;
+  }
+
+  return origHandleInput(val, raw);
+};
+
+// ═══════════════════════════════════════════════
+//  SAVE / LOAD
+// ═══════════════════════════════════════════════
+
+function doSave() {
+  const data = {
+    p: S.phase,
+    r: S.ch1Rule,
+    d1: S.ch1Done ? 1 : 0,
+    q2: S.ch2Q,
+    d2: S.ch2Done ? 1 : 0,
+    l3: S.ch3Log,
+    r3: S.ch3Read,
+    d3: S.ch3Done ? 1 : 0,
+    c4: S.ch4Cipher,
+    h4: S.ch4Hints.join(''),
+    d4: S.ch4Done ? 1 : 0,
+    d5: S.ch5Done ? 1 : 0,
+    q6: S.ch6Q,
+    d6: S.ch6Done ? 1 : 0,
+    t: S.trust,
+    fc: S.finalChoice || 'x'
+  };
+  const json = JSON.stringify(data);
+  const code = btoa(json).replace(/=+$/, '');
+  addBlank();
+  addLine('=== SAVE CODE ===', 'heading');
+  addLine(code, 'cyan');
+  addLine('Copy this code. Use "load <code>" to resume.', 'system');
+  addBlank();
+}
+
+function doLoad(code) {
+  try {
+    // Add back base64 padding
+    while (code.length % 4 !== 0) code += '=';
+    const json = atob(code);
+    const data = JSON.parse(json);
+
+    S.phase = data.p;
+    S.ch1Rule = data.r;
+    S.ch1Done = data.d1 === 1;
+    S.ch2Q = data.q2;
+    S.ch2Done = data.d2 === 1;
+    S.ch3Log = data.l3;
+    S.ch3Read = Array.isArray(data.r3) ? data.r3 : Array.from({length: data.l3 || 0}, (_, i) => i + 1);
+    S.ch3Done = data.d3 === 1;
+    S.ch4Cipher = data.c4;
+    S.ch4Hints = data.h4.split('').map(Number);
+    S.ch4Done = data.d4 === 1;
+    S.ch5Done = data.d5 === 1;
+    S.ch6Q = data.q6;
+    S.ch6Done = data.d6 === 1;
+    S.trust = data.t;
+    S.finalChoice = data.fc === 'x' ? null : data.fc;
+
+    addBlank();
+    addLine('Save loaded successfully.', 'cyan');
+    addBlank();
+    resumeFromState();
+  } catch (e) {
+    addLine('Invalid save code. Check for typos and try again.', 'error');
+  }
+}
+
+async function resumeFromState() {
+  await systemSay('Restoring session...');
+  addBlank();
+
+  switch (S.phase) {
+    case 'ch1':
+      await systemSay('CHAPTER 1: THE LOGIN (resumed)');
+      addBlank();
+      await adminSay('Welcome back, intern. You were on Rule ' + S.ch1Rule + '.');
+      if (S.ch1Rule <= 4) {
+        const ruleDescs = [
+          '', 'At least 8 characters.', 'Must include a number.', 'Must include a symbol.', 'Must not contain "password."'
+        ];
+        for (let i = 1; i <= S.ch1Rule; i++) {
+          addLine('  Rule ' + i + ': ' + ruleDescs[i], 'system');
+        }
+      } else {
+        addLine('  Rule 5: Must contain the answer to Security Question 1.', 'system');
+        if (!S.ch2Done) {
+          await adminSay('You still need to complete Chapter 2 first. Type "proceed."');
+        }
+      }
+      addBlank();
+      addLine('Enter your password:', 'system');
+      S.inputMode = 'pw';
+      enableInput();
+      break;
+
+    case 'ch2':
+      await systemSay('CHAPTER 2: THE RIDDLES (resumed)');
+      addBlank();
+      await adminSay('Welcome back. The memos are still available. Type "ls memos" to browse, or "ready" to answer questions.');
+      if (S.ch2Q > 0) await adminSay('You were on Security Question ' + S.ch2Q + '.');
+      S.inputMode = 'cmd';
+      enableInput();
+      break;
+
+    case 'ch1ret':
+      await systemSay('CHAPTER 1: THE LOGIN — Rule 5 (resumed)');
+      addBlank();
+      await adminSay('You know the answer to Security Question 1. Enter your final password.');
+      addLine('Must meet all 5 rules (8+ chars, number, symbol, no "password", includes LANTERN answer):', 'system');
+      S.inputMode = 'pw';
+      enableInput();
+      break;
+
+    case 'ch3':
+      await systemSay('CHAPTER 3: THE LOGS (resumed)');
+      addBlank();
+      await adminSay('You have read ' + S.ch3Log + ' of 5 logs. Type "ls logs" to see them, "cat log_XX" to read.');
+      if (S.ch3Log >= 5) await adminSay('All logs read. Type "continue" to proceed.');
+      S.inputMode = 'cmd';
+      enableInput();
+      break;
+
+    case 'ch4':
+      await systemSay('CHAPTER 4: THE CIPHER (resumed)');
+      addBlank();
+      if (S.ch4Cipher < 4) {
+        await adminSay('You are on cipher fragment ' + (S.ch4Cipher + 1) + ' of 4.');
+        await showCipher(S.ch4Cipher);
+      }
+      S.inputMode = 'answer';
+      enableInput();
+      break;
+
+    case 'ch5':
+      await systemSay('CHAPTER 5: THE TERMS (resumed)');
+      addBlank();
+      await adminSay('The Terms of Service await. Type "read tos" to display them. Enter the authorization code when ready.');
+      S.inputMode = 'tos-answer';
+      enableInput();
+      break;
+
+    case 'ch6':
+      await systemSay('CHAPTER 6: THE CONFRONTATION (resumed)');
+      addBlank();
+      if (S.ch6Q < 5) {
+        await adminSay('We were in the middle of our conversation. Question ' + (S.ch6Q + 1) + ' of 5.');
+        await askCh6Question();
+      } else {
+        await startFinal();
+      }
+      break;
+
+    case 'final':
+      await systemSay('FINAL GATE (resumed)');
+      addBlank();
+      await adminSay('The final gate. Enter the master password.');
+      S.inputMode = 'pw';
+      enableInput();
+      break;
+
+    case 'ending':
+      addLine('The story has ended. Thank you for playing.', 'system');
+      enableInput();
+      break;
+
+    default:
+      boot();
+      break;
+  }
+}
+
+// ═══════════════════════════════════════════════
+//  INIT
+// ═══════════════════════════════════════════════
+
+window.addEventListener('load', () => {
+  const ctx = SFX.init();
+  if (!ctx || ctx.state === 'running') {
+    cmdEl.focus();
+    boot();
+    return;
+  }
+
+  // Browsers suspend Web Audio until a user gesture; wait for one click/keypress
+  // so boot & ADMIN typing audio play cleanly from the very first character.
+  disableInput();
+  addBlank();
+  const standby1 = addLine('VAULTLINE TERMINAL v4.7.2 — STANDBY', 'system');
+  const standby2 = addLine('[ CLICK OR PRESS ANY KEY TO POWER ON TERMINAL ]', 'admin');
+
+  let started = false;
+  async function startOnGesture(e) {
+    if (started) return;
+    started = true;
+    document.removeEventListener('pointerdown', startOnGesture);
+    document.removeEventListener('keydown', startOnGesture);
+    document.removeEventListener('touchstart', startOnGesture);
+    if (e && e.type === 'keydown') e.preventDefault();
+    try {
+      const c = SFX.init();
+      if (c && c.state === 'suspended') await c.resume();
+    } catch (_) {}
+    standby1.remove();
+    standby2.remove();
+    outputEl.innerHTML = '';
+    SFX.ok();
+    boot();
+  }
+
+  document.addEventListener('pointerdown', startOnGesture);
+  document.addEventListener('keydown', startOnGesture);
+  document.addEventListener('touchstart', startOnGesture);
+});
+
+// Keep focus on mobile
+cmdEl.addEventListener('blur', () => {
+  if (!isTyping) {
+    setTimeout(() => {
+      if (!isTyping && document.activeElement !== cmdEl) {
+        // Don't force focus if user is scrolling
+      }
+    }, 300);
+  }
+});
+</script>
+</body>
+</html>
